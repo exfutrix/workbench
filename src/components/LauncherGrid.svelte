@@ -16,6 +16,7 @@
     | { kind: 'folder'; id: string; order: number; groupId: string; data: Folder; items: ShortcutItem[] };
 
   interface Props {
+    shortcutsDisabled?: boolean;
     onAddShortcut: (groupId?: string) => void;
     onEditShortcut: (item: ShortcutItem) => void;
     onOpenFolder: (folder: Folder) => void;
@@ -27,6 +28,7 @@
   }
 
   let {
+    shortcutsDisabled = false,
     onAddShortcut,
     onEditShortcut,
     onOpenFolder,
@@ -36,6 +38,9 @@
     onCreateGroup,
     onRenameFolder,
   }: Props = $props();
+
+  let altPeeking = $state(false);
+  let lastWheelAt = 0;
 
   let draggingKey = $state<string | null>(null);
   let hoverTargetKey = $state<string | null>(null);
@@ -512,9 +517,104 @@
     const newTab = e.ctrlKey || e.metaKey;
     store.openUrl(targetUrl, { newTab, shortcutId: item.id });
   }
+
+  function isEditableTarget(el: EventTarget | null): boolean {
+    if (!(el instanceof HTMLElement)) return false;
+    const tag = el.tagName.toLowerCase();
+    return (
+      tag === 'input' ||
+      tag === 'textarea' ||
+      tag === 'select' ||
+      el.isContentEditable
+    );
+  }
+
+  function handleAltKeydown(e: KeyboardEvent) {
+    if (shortcutsDisabled || isEditableTarget(e.target)) {
+      altPeeking = false;
+      return;
+    }
+
+    if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      altPeeking = true;
+      return;
+    }
+
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      let digit = 0;
+      if (e.code >= 'Digit1' && e.code <= 'Digit9') {
+        digit = Number(e.code.slice(5));
+      } else if (e.key >= '1' && e.key <= '9') {
+        digit = Number(e.key);
+      }
+      if (digit >= 1 && digit <= 9) {
+        const entry = visibleEntries[digit - 1];
+        if (!entry) return;
+        e.preventDefault();
+        altPeeking = false;
+        if (entry.kind === 'folder') {
+          onOpenFolder(entry.data);
+        } else {
+          store.openUrl(entry.data.url, { newTab: false, shortcutId: entry.data.id });
+        }
+      }
+    }
+  }
+
+  function handleAltKeyup(e: KeyboardEvent) {
+    if (e.key === 'Alt' && !shortcutsDisabled && !isEditableTarget(e.target)) {
+      e.preventDefault();
+    }
+    if (e.key === 'Alt' || !e.altKey) {
+      altPeeking = false;
+    }
+  }
+
+  function handleLauncherWheel(e: WheelEvent) {
+    if (shortcutsDisabled || e.ctrlKey || e.metaKey) return;
+    // 避开触摸板横向滚动或极轻微抖动
+    if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    if (Math.abs(e.deltaY) < 16) return;
+
+    const target = e.target as HTMLElement | null;
+    const inGroupBar = Boolean(target?.closest('.group-bar'));
+    const pageHasScroll =
+      typeof document !== 'undefined' &&
+      document.documentElement.scrollHeight > window.innerHeight + 24;
+    if (pageHasScroll && !inGroupBar) return;
+
+    const now = Date.now();
+    if (now - lastWheelAt < 260) return;
+
+    const ids = ['all', ...orderedGroups.map((g) => g.id)];
+    if (ids.length <= 1) return;
+    const curIdx = Math.max(0, ids.indexOf(store.data.settings.activeGroupId));
+    const step = e.deltaY > 0 ? 1 : -1;
+    const nextIdx = (curIdx + step + ids.length) % ids.length;
+    if (nextIdx !== curIdx) {
+      e.preventDefault();
+      lastWheelAt = now;
+      store.setActiveGroup(ids[nextIdx]);
+    }
+  }
 </script>
 
-<section class="launcher" aria-label="快捷方式启动墙">
+<svelte:window
+  onkeydown={handleAltKeydown}
+  onkeyup={handleAltKeyup}
+  onblur={() => {
+    altPeeking = false;
+  }}
+/>
+
+<svelte:document
+  onvisibilitychange={() => {
+    if (document.hidden) altPeeking = false;
+  }}
+/>
+
+<section class="launcher" aria-label="快捷方式启动墙" onwheel={handleLauncherWheel}>
   <span class="sr-only" aria-live="polite">{kbAnnouncement}</span>
 
   <div class="group-bar" role="tablist" aria-label="分组筛选" bind:this={groupBarEl}>
@@ -567,7 +667,7 @@
   </div>
 
   <div class="tile-grid">
-    {#each visibleEntries as entry (`${entry.kind}:${entry.id}`)}
+    {#each visibleEntries as entry, idx (`${entry.kind}:${entry.id}`)}
       {@const eKey = `${entry.kind}:${entry.id}`}
       {@const isTarget = hoverTargetKey === eKey && draggingKey !== eKey}
       {#if entry.kind === 'shortcut'}
@@ -601,6 +701,11 @@
               badgeText={item.badgeText}
               size={store.data.settings.iconSize === 'compact' ? 24 : 28}
             />
+            {#if idx < 9}
+              <span class="tile-peek-num mono" class:visible={altPeeking} aria-hidden="true">
+                {idx + 1}
+              </span>
+            {/if}
             {#if item.alias}
               <span class="tile-alias mono" aria-hidden="true">{item.alias}</span>
             {/if}
@@ -646,6 +751,11 @@
                 </span>
               {/each}
             </span>
+            {#if idx < 9}
+              <span class="tile-peek-num mono" class:visible={altPeeking} aria-hidden="true">
+                {idx + 1}
+              </span>
+            {/if}
           </span>
           <span class="tile-label">{fld.name}</span>
         </button>
@@ -874,6 +984,30 @@
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+
+  .tile-peek-num {
+    position: absolute;
+    left: -5px;
+    top: -5px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 6px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-primary);
+    font-size: 0.625rem;
+    font-weight: 600;
+    line-height: 15px;
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms var(--ease-smooth);
+  }
+
+  .tile-peek-num.visible {
+    opacity: 0.88;
   }
 
   .tile-alias {

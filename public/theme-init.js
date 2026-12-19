@@ -11,13 +11,21 @@
     dark: 'dark',
     apple: 'light',
   };
+  var OKLCH_RE = /^oklch\(\s*(0\.\d+)\s+(0\.\d+)\s+(\d+(?:\.\d+)?)\s*\)$/;
+  function resolveMetaColor(theme, view, wpOn) {
+    if (wpOn) return '#14171f';
+    if (theme === 'atmosphere') return view === 'workspace' ? '#f3f0ff' : '#eef6ff';
+    return THEME_BG[theme] || '#eef6ff';
+  }
   try {
     var root = document.documentElement;
     var theme = 'atmosphere';
     var iconSize = 'standard';
+    var iconStyle = 'color';
     var activeView = 'launcher';
     var focusMode = false;
     var wallpaperEnabled = false;
+    var wallpaperAccent = null;
 
     var raw = localStorage.getItem('workbench_appearance_v3');
     if (raw) {
@@ -29,9 +37,13 @@
           theme = parsed.theme;
         }
         if (parsed.iconSize === 'compact') iconSize = 'compact';
+        if (parsed.iconStyle === 'monochrome') iconStyle = 'monochrome';
         if (parsed.activeView === 'workspace') activeView = 'workspace';
         if (parsed.focusMode === true) focusMode = true;
         if (parsed.wallpaperEnabled === true) wallpaperEnabled = true;
+        if (typeof parsed.wallpaperAccent === 'string' && OKLCH_RE.test(parsed.wallpaperAccent)) {
+          wallpaperAccent = parsed.wallpaperAccent;
+        }
       }
     } else {
       var legacyRaw = localStorage.getItem('workbench_v2_state');
@@ -47,6 +59,7 @@
 
     root.setAttribute('data-theme', theme);
     root.setAttribute('data-icon-size', iconSize);
+    root.setAttribute('data-icon-style', iconStyle);
     root.setAttribute('data-view', activeView);
     if (focusMode) {
       root.setAttribute('data-focus-mode', 'on');
@@ -58,8 +71,24 @@
     } else {
       root.removeAttribute('data-wallpaper');
     }
+    if (wallpaperEnabled && wallpaperAccent) {
+      var m = wallpaperAccent.match(OKLCH_RE);
+      if (m) {
+        var l = Number(m[1]);
+        var c = Number(m[2]);
+        var h = Number(m[3]);
+        root.style.setProperty('--accent', 'oklch(' + l.toFixed(3) + ' ' + c.toFixed(3) + ' ' + h.toFixed(1) + ')');
+        root.style.setProperty('--accent-hover', 'oklch(' + Math.min(0.88, l + 0.06).toFixed(3) + ' ' + c.toFixed(3) + ' ' + h.toFixed(1) + ')');
+        root.style.setProperty('--accent-soft', 'oklch(' + l.toFixed(3) + ' ' + c.toFixed(3) + ' ' + h.toFixed(1) + ' / 0.18)');
+      }
+    }
     root.style.backgroundColor = THEME_BG[theme];
     root.style.colorScheme = THEME_SCHEME[theme];
+
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', resolveMetaColor(theme, activeView, wallpaperEnabled));
+    }
   } catch (e) {
     // 隐私模式或受限环境静默回退默认晴空幻光主题
   }

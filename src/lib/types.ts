@@ -1,5 +1,6 @@
 export type ThemeId = 'atmosphere' | 'paper' | 'dark' | 'apple';
 export type IconSize = 'standard' | 'compact';
+export type IconStyle = 'color' | 'monochrome';
 export type ViewLayer = 'launcher' | 'workspace';
 export type IconMode = 'builtin' | 'auto' | 'cover' | 'badge';
 export type NormalizedIconMode = 'full-bleed' | 'framed' | 'badge';
@@ -84,6 +85,7 @@ export interface WallpaperSettings {
   blur: number;
   dim: number;
   updatedAt: number | null;
+  accentColor?: string | null;
 }
 
 export interface CachedIconRecord {
@@ -100,6 +102,7 @@ export interface CachedIconRecord {
 export interface AppSettings {
   theme: ThemeId;
   iconSize: IconSize;
+  iconStyle: IconStyle;
   activeView: ViewLayer;
   focusMode: boolean;
   defaultEngine: SearchEngineId;
@@ -109,6 +112,7 @@ export interface AppSettings {
   obsidian: ObsidianSettings;
   wallpaper: WallpaperSettings;
   servicePanelCollapsed: boolean;
+  customCss: string;
 }
 
 export interface WorkbenchState {

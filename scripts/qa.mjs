@@ -504,6 +504,56 @@ async function runDesktopFullMatrix(browser) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
 
+  // 长按 Alt 透视角标 + 滚轮丝滑切分组 + 初始 meta[name="theme-color"]
+  const initialThemeColor = await page.evaluate(() =>
+    document.querySelector('meta[name="theme-color"]')?.getAttribute('content') || ''
+  );
+  if (initialThemeColor !== '#eef6ff') {
+    recordIssue('1440/theme-color-launcher', `启动页 theme-color 应为 #eef6ff，实际=${initialThemeColor}`);
+  } else {
+    recordPass('1440/theme-color-launcher');
+  }
+
+  // scrollbar-gutter: stable 防止切换启动页↔工作台时滚动条抖动导致横向偏移
+  const scrollbarGutter = await page.evaluate(
+    () => getComputedStyle(document.documentElement).scrollbarGutter || ''
+  );
+  if (scrollbarGutter !== 'stable') {
+    recordIssue('1440/scrollbar-gutter-stable', `html scrollbar-gutter 应为 stable，实际=${scrollbarGutter}`);
+  } else {
+    recordPass('1440/scrollbar-gutter-stable');
+  }
+
+  // 连续两次长按 Alt 透视角标（验证 Windows Chrome 不会在第一次松开 Alt 后劫持焦点）
+  const altCycles = [];
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.down('Alt');
+    await page.waitForTimeout(160);
+    const downCount = await page.locator('.tile-peek-num.visible').count();
+    await page.keyboard.up('Alt');
+    await page.waitForTimeout(160);
+    const upCount = await page.locator('.tile-peek-num.visible').count();
+    altCycles.push({ downCount, upCount });
+  }
+  const altOk = altCycles.every((c) => c.downCount === 9 && c.upCount === 0);
+  if (!altOk) {
+    recordIssue('1440/alt-peek-badges', `连续两次 Alt 透视角标异常: ${JSON.stringify(altCycles)}`);
+  } else {
+    recordPass('1440/alt-peek-badges');
+  }
+
+  await page.locator('.launcher').dispatchEvent('wheel', { deltaY: 120, deltaX: 0, bubbles: true, cancelable: true });
+  await page.waitForTimeout(320);
+  const activeAfterWheelDown = await page.locator('.group-pill.active').textContent();
+  await page.locator('.launcher').dispatchEvent('wheel', { deltaY: -120, deltaX: 0, bubbles: true, cancelable: true });
+  await page.waitForTimeout(320);
+  const activeAfterWheelUp = await page.locator('.group-pill.active').textContent();
+  if (!activeAfterWheelDown?.includes('AI 协作') || !activeAfterWheelUp?.includes('全部')) {
+    recordIssue('1440/wheel-group-switch', `滚轮切组异常: down=${activeAfterWheelDown?.trim()} up=${activeAfterWheelUp?.trim()}`);
+  } else {
+    recordPass('1440/wheel-group-switch');
+  }
+
   // 四套主题遍历（atmosphere -> dark -> paper -> apple -> atmosphere）
   const themeOrder = [
     { label: '深邃工作室', id: 'dark', shot: '02-desktop-1440-dark-layer1.png' },
@@ -530,6 +580,16 @@ async function runDesktopFullMatrix(browser) {
     if (t.shot) {
       await page.click('button[aria-label="关闭设置"]');
       await page.waitForTimeout(320);
+      if (t.id === 'dark') {
+        const darkMeta = await page.evaluate(() =>
+          document.querySelector('meta[name="theme-color"]')?.getAttribute('content') || ''
+        );
+        if (darkMeta !== '#0e1014') {
+          recordIssue('1440/theme-color-dark', `暗色 theme-color 应为 #0e1014，实际=${darkMeta}`);
+        } else {
+          recordPass('1440/theme-color-dark');
+        }
+      }
       await assertStateHealth(page, `1440/layer1-${t.id}`, collector, {
         checkTileLabelNoClip: true,
       });
@@ -538,6 +598,24 @@ async function runDesktopFullMatrix(browser) {
       await page.waitForSelector('.drawer');
       await page.waitForTimeout(300);
     }
+  }
+
+  // 极简同色图标模式切换 + 截图验证
+  await page.locator('.segmented button', { hasText: '极简同色' }).click();
+  const monoAttr = await page.evaluate(() =>
+    document.documentElement.getAttribute('data-icon-style')
+  );
+  if (monoAttr !== 'monochrome') {
+    recordIssue('1440/icon-style-monochrome', `切换极简同色失败，data-icon-style=${monoAttr}`);
+  } else {
+    await page.click('button[aria-label="关闭设置"]');
+    await page.waitForTimeout(320);
+    await maybeShot(page, '01d-desktop-1440-monochrome.png');
+    await page.click('button[aria-label="打开偏好设置"]');
+    await page.waitForSelector('.drawer');
+    await page.waitForTimeout(300);
+    await page.locator('.segmented button', { hasText: '原色图标' }).click();
+    recordPass('1440/icon-style-monochrome');
   }
 
   // 遍历设置抽屉「完整」页 + 4 等分默认搜索引擎胶囊 + 展开 Gist 申请指引
@@ -560,6 +638,25 @@ async function runDesktopFullMatrix(browser) {
   }
   await page.locator('.guide-toggle').click();
   await page.waitForTimeout(120);
+
+  // 自定义 CSS 逃生舱：展开 <details> -> 注入 -> 断言生效 -> 清空
+  await page.locator('.custom-css-details summary').click();
+  await page.fill('.custom-css-input', '.wb-shell { --qa-custom-css: 1; }');
+  await page.waitForTimeout(80);
+  const cssInjected = await page.evaluate(() =>
+    document.getElementById('wb-custom-css')?.textContent || ''
+  );
+  await page.locator('.custom-css-actions button', { hasText: '清空' }).click();
+  await page.waitForTimeout(60);
+  const cssCleared = await page.evaluate(() =>
+    document.getElementById('wb-custom-css')
+  );
+  if (!cssInjected.includes('--qa-custom-css: 1') || cssCleared !== null) {
+    recordIssue('1440/custom-css-injection', `injected=${cssInjected} cleared=${Boolean(cssCleared)}`);
+  } else {
+    recordPass('1440/custom-css-injection');
+  }
+
   await assertStateHealth(page, '1440/settings-full-gist', collector);
   await maybeShot(page, '05-desktop-1440-settings-full.png');
   await page.click('button[aria-label="关闭设置"]');
@@ -631,6 +728,31 @@ async function runDesktopFullMatrix(browser) {
   }
   await page.fill('.focus-input', '完成 Workbench 全自动浏览器巡检');
   await page.keyboard.press('Enter');
+
+  // Layer 0 内置番茄钟：45/25 切换 -> 开始 -> 验证 document.title -> 暂停恢复
+  await page.waitForSelector('.pomo-capsule');
+  await page.locator('.pomo-preset', { hasText: '45' }).click();
+  const pomo45Text = await page.locator('.pomo-toggle').textContent();
+  await page.locator('.pomo-preset', { hasText: '25' }).click();
+  await page.click('.pomo-toggle');
+  await page.waitForTimeout(1250);
+  const runningTitle = await page.title();
+  await page.click('.pomo-toggle');
+  await page.waitForTimeout(80);
+  const pausedTitle = await page.title();
+  if (
+    !pomo45Text?.includes('45:00') ||
+    !/^24:5[789] · 专注中$/.test(runningTitle) ||
+    pausedTitle !== 'Workbench · 个人工作台'
+  ) {
+    recordIssue(
+      '1440/layer0-pomodoro',
+      `pomo45=${pomo45Text?.trim()} running="${runningTitle}" paused="${pausedTitle}"`
+    );
+  } else {
+    recordPass('1440/layer0-pomodoro');
+  }
+
   await assertStateHealth(page, '1440/layer0-focus', collector);
   await maybeShot(page, '06-desktop-1440-layer0-focus.png');
   await page.keyboard.press('Escape');
@@ -686,10 +808,18 @@ async function runDesktopFullMatrix(browser) {
     recordPass('1440/switcher-fixed-position');
   }
   const wsView = await page.evaluate(() => document.documentElement.getAttribute('data-view'));
+  const wsMetaColor = await page.evaluate(() =>
+    document.querySelector('meta[name="theme-color"]')?.getAttribute('content') || ''
+  );
   if (wsView !== 'workspace') {
     recordIssue('1440/view-attr-workspace', `工作台 data-view 应为 workspace，实际=${wsView}`);
   } else {
     recordPass('1440/view-attr-workspace');
+  }
+  if (wsMetaColor !== '#f3f0ff') {
+    recordIssue('1440/theme-color-workspace', `工作台 theme-color 应为 #f3f0ff，实际=${wsMetaColor}`);
+  } else {
+    recordPass('1440/theme-color-workspace');
   }
   await assertStateHealth(page, '1440/layer2-bento-atmosphere', collector, {
     checkBentoRowAlign: true,
@@ -855,8 +985,11 @@ async function runDesktopFullMatrix(browser) {
   });
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('.tile-folder');
-  await page.click('.tile-folder');
+  // 盲操 Alt+1 直接展开第 1 个条目（文件夹 fld-qa）
+  await page.keyboard.press('Alt+1');
   await page.waitForSelector('.folder-dialog');
+  await page.waitForTimeout(260);
+  recordPass('1440/alt-1-opens-folder');
   await assertStateHealth(page, '1440/folder-popover', collector);
   await maybeShot(page, '11-desktop-1440-folder-popover.png');
   await page.keyboard.press('Escape');

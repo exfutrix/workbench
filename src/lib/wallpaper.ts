@@ -120,11 +120,70 @@ export async function rebakeWallpaper(
   }
 }
 
+/**
+ * 离屏 Canvas 采样壁纸主色相并钳制为低饱和、高可读性的安全 OKLCH 强调色
+ */
+function rgbToHue(r: number, g: number, b: number): { h: number; s: number; l: number } {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+  const l = (max + min) / 2;
+  if (d === 0) return { h: 0, s: 0, l };
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h = 0;
+  if (max === rn) h = ((gn - bn) / d) % 6;
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  h = Math.round(h * 60);
+  if (h < 0) h += 360;
+  return { h, s, l };
+}
+
+export function extractSafeAccentFromCanvas(canvas: HTMLCanvasElement): string | null {
+  try {
+    const sample = document.createElement('canvas');
+    sample.width = 24;
+    sample.height = 24;
+    const sctx = sample.getContext('2d', { willReadFrequently: true });
+    if (!sctx) return null;
+    sctx.drawImage(canvas, 0, 0, 24, 24);
+    const { data } = sctx.getImageData(0, 0, 24, 24);
+
+    const buckets = new Array<number>(12).fill(0);
+    const hueSums = new Array<number>(12).fill(0);
+    let totalWeight = 0;
+
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 200) continue;
+      const { h, s, l } = rgbToHue(data[i], data[i + 1], data[i + 2]);
+      if (s < 0.14 || l < 0.10 || l > 0.90) continue;
+      const idx = Math.floor(h / 30) % 12;
+      const w = s * (1 - Math.abs(l - 0.5));
+      buckets[idx] += w;
+      hueSums[idx] += h * w;
+      totalWeight += w;
+    }
+
+    if (totalWeight < 0.5) return null;
+    let bestIdx = 0;
+    for (let i = 1; i < 12; i++) {
+      if (buckets[i] > buckets[bestIdx]) bestIdx = i;
+    }
+    const hue = Math.round((hueSums[bestIdx] / Math.max(0.001, buckets[bestIdx])) * 10) / 10;
+    return `oklch(0.740 0.105 ${hue})`;
+  } catch {
+    return null;
+  }
+}
+
 export async function processAndBakeWallpaper(
   file: File,
   blur: number,
   dim: number
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; accentColor?: string | null }> {
   if (!file.type.startsWith('image/')) {
     return { ok: false, error: '请选择图片文件（JPG / PNG / WebP）' };
   }
@@ -151,6 +210,7 @@ export async function processAndBakeWallpaper(
     ctx.drawImage(decoded.source, 0, 0, targetW, targetH);
     decoded.dispose();
 
+    const accentColor = extractSafeAccentFromCanvas(canvas);
     const rawBlob = await canvasToBlob(canvas, 0.88);
     await putWallpaperBlob({
       id: 'raw',
@@ -159,7 +219,7 @@ export async function processAndBakeWallpaper(
     });
 
     await rebakeWallpaper(blur, dim);
-    return { ok: true };
+    return { ok: true, accentColor };
   } catch {
     return { ok: false, error: '壁纸解码或烘焙失败，请换一张图片重试' };
   }

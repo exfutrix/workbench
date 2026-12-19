@@ -1,6 +1,6 @@
 <script lang="ts">
   import { matchExclusiveBrandSpec } from '$lib/defaults';
-  import { getCachedIconObjectUrl } from '$lib/icons/pipeline';
+  import { getCachedIconObjectUrl } from '$lib/icons/cache';
   import { getExtensionFaviconUrl } from '$lib/storage';
   import { store } from '$lib/store.svelte';
   import type { BuiltinIconId, IconMode } from '$lib/types';

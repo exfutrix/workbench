@@ -10,8 +10,10 @@ import type {
   CachedIconRecord,
   DailySnapshot,
   IconSize,
+  IconStyle,
   ShortcutItem,
   ThemeId,
+  ViewLayer,
   WorkbenchState,
 } from './types';
 
@@ -137,6 +139,81 @@ export function getExtensionFaviconUrl(url: string): string | null {
   }
 }
 
+const SAFE_OKLCH_RE = /^oklch\(\s*(0\.\d+)\s+(0\.\d+)\s+(\d+(?:\.\d+)?)\s*\)$/;
+const CUSTOM_CSS_STYLE_ID = 'wb-custom-css';
+const MAX_CUSTOM_CSS_LEN = 32_000;
+
+export function resolveThemeColor(
+  theme: ThemeId,
+  activeView: ViewLayer,
+  wallpaperEnabled: boolean
+): string {
+  if (wallpaperEnabled) return '#14171f';
+  if (theme === 'atmosphere') {
+    return activeView === 'workspace' ? '#f3f0ff' : '#eef6ff';
+  }
+  if (theme === 'paper') return '#f5f2ea';
+  if (theme === 'dark') return '#0e1014';
+  return '#f4f5f7';
+}
+
+export function applyCustomCss(css: string): void {
+  if (typeof document === 'undefined') return;
+  const trimmed = typeof css === 'string' ? css.trim() : '';
+  const existing = document.getElementById(CUSTOM_CSS_STYLE_ID);
+  if (!trimmed) {
+    existing?.remove();
+    return;
+  }
+  const styleEl =
+    existing instanceof HTMLStyleElement
+      ? existing
+      : document.createElement('style');
+  styleEl.id = CUSTOM_CSS_STYLE_ID;
+  styleEl.textContent = trimmed.slice(0, MAX_CUSTOM_CSS_LEN);
+  if (!existing) {
+    document.head.appendChild(styleEl);
+  }
+}
+
+export function applyWallpaperAccent(
+  wallpaperEnabled: boolean,
+  accentColor?: string | null
+): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const match =
+    wallpaperEnabled && typeof accentColor === 'string'
+      ? accentColor.trim().match(SAFE_OKLCH_RE)
+      : null;
+
+  if (!match) {
+    root.style.removeProperty('--accent');
+    root.style.removeProperty('--accent-hover');
+    root.style.removeProperty('--accent-soft');
+    return;
+  }
+
+  const l = Number(match[1]);
+  const c = Number(match[2]);
+  const h = Number(match[3]);
+  const hoverL = Math.min(0.88, l + 0.06).toFixed(3);
+  root.style.setProperty('--accent', `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)})`);
+  root.style.setProperty('--accent-hover', `oklch(${hoverL} ${c.toFixed(3)} ${h.toFixed(1)})`);
+  root.style.setProperty('--accent-soft', `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)} / 0.18)`);
+}
+
+function updateThemeColorMeta(color: string): void {
+  if (typeof document === 'undefined') return;
+  let meta = document.querySelector('meta[name="theme-color"]');
+  if (!(meta instanceof HTMLMetaElement)) {
+    meta = document.createElement('meta');
+    meta.setAttribute('name', 'theme-color');
+    document.head.appendChild(meta);
+  }
+  meta.setAttribute('content', color);
+}
+
 export function syncAppearanceSnapshot(settings: AppSettings): void {
   try {
     const theme: ThemeId = VALID_THEMES.has(settings.theme)
@@ -144,27 +221,39 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
       : 'atmosphere';
     const iconSize: IconSize =
       settings.iconSize === 'compact' ? 'compact' : 'standard';
-    const activeView =
+    const iconStyle: IconStyle =
+      settings.iconStyle === 'monochrome' ? 'monochrome' : 'color';
+    const activeView: ViewLayer =
       settings.activeView === 'workspace' ? 'workspace' : 'launcher';
+    const wallpaperEnabled = Boolean(settings.wallpaper?.enabled);
+    const wallpaperAccent =
+      typeof settings.wallpaper?.accentColor === 'string' &&
+      SAFE_OKLCH_RE.test(settings.wallpaper.accentColor.trim())
+        ? settings.wallpaper.accentColor.trim()
+        : null;
+
     const snapshot = {
       theme,
       iconSize,
+      iconStyle,
       activeView,
       focusMode: Boolean(settings.focusMode),
-      wallpaperEnabled: Boolean(settings.wallpaper?.enabled),
+      wallpaperEnabled,
+      wallpaperAccent,
     };
     localStorage.setItem(APPEARANCE_KEY, JSON.stringify(snapshot));
 
     const root = document.documentElement;
     root.setAttribute('data-theme', theme);
     root.setAttribute('data-icon-size', iconSize);
+    root.setAttribute('data-icon-style', iconStyle);
     root.setAttribute('data-view', activeView);
     if (snapshot.focusMode) {
       root.setAttribute('data-focus-mode', 'on');
     } else {
       root.removeAttribute('data-focus-mode');
     }
-    if (snapshot.wallpaperEnabled) {
+    if (wallpaperEnabled) {
       root.setAttribute('data-wallpaper', 'on');
     } else {
       root.removeAttribute('data-wallpaper');
@@ -177,6 +266,9 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
     };
     root.style.backgroundColor = bgMap[theme];
     root.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
+    updateThemeColorMeta(resolveThemeColor(theme, activeView, wallpaperEnabled));
+    applyWallpaperAccent(wallpaperEnabled, wallpaperAccent);
+    applyCustomCss(settings.customCss || '');
   } catch {
     // 忽略隐私模式下 localStorage 限制
   }
@@ -318,6 +410,8 @@ function hydrateState(raw: unknown): WorkbenchState {
       theme,
       iconSize:
         settingsSrc.iconSize === 'compact' ? 'compact' : 'standard',
+      iconStyle:
+        settingsSrc.iconStyle === 'monochrome' ? 'monochrome' : 'color',
       activeView:
         settingsSrc.activeView === 'workspace' ? 'workspace' : 'launcher',
       focusMode: Boolean(settingsSrc.focusMode),
@@ -355,8 +449,17 @@ function hydrateState(raw: unknown): WorkbenchState {
           typeof settingsSrc.wallpaper?.updatedAt === 'number'
             ? settingsSrc.wallpaper.updatedAt
             : null,
+        accentColor:
+          typeof settingsSrc.wallpaper?.accentColor === 'string' &&
+          SAFE_OKLCH_RE.test(settingsSrc.wallpaper.accentColor.trim())
+            ? settingsSrc.wallpaper.accentColor.trim()
+            : null,
       },
       servicePanelCollapsed: Boolean(settingsSrc.servicePanelCollapsed),
+      customCss:
+        typeof settingsSrc.customCss === 'string'
+          ? settingsSrc.customCss.slice(0, MAX_CUSTOM_CSS_LEN)
+          : '',
     },
     updatedAt: typeof src.updatedAt === 'number' ? src.updatedAt : Date.now(),
   };

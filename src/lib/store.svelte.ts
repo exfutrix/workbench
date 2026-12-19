@@ -1,11 +1,9 @@
-import { parseChromeBookmarksHtml } from './bookmarks';
 import {
   createDefaultState,
   matchExclusiveBrandSpec,
   todayIsoDate,
 } from './defaults';
 import { generateOklchBadge } from './icons/badge';
-import { fetchAndNormalizeIcon } from './icons/pipeline';
 import {
   ICON_MIGRATION_FLAG,
   STATE_KEY,
@@ -26,17 +24,12 @@ import {
   saveState,
   syncAppearanceSnapshot,
 } from './storage';
-import {
-  clearWallpaper,
-  loadBakedWallpaperUrl,
-  processAndBakeWallpaper,
-  rebakeWallpaper,
-} from './wallpaper';
 import type {
   ActiveSyncConflict,
   Folder,
   IconMode,
   IconSize,
+  IconStyle,
   SearchEngineId,
   ShortcutItem,
   ThemeId,
@@ -97,7 +90,8 @@ class WorkbenchStore {
     this.ready = true;
 
     if (loaded.settings.wallpaper.enabled) {
-      this.wallpaperUrl = await loadBakedWallpaperUrl();
+      const wpMod = await import('./wallpaper');
+      this.wallpaperUrl = await wpMod.loadBakedWallpaperUrl();
     }
 
     await saveDailySnapshot(loaded);
@@ -181,6 +175,25 @@ class WorkbenchStore {
     this.data.settings.iconSize = iconSize;
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
+  }
+
+  setIconStyle(iconStyle: IconStyle): void {
+    this.data.settings.iconStyle = iconStyle;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setCustomCss(css: string): void {
+    this.data.settings.customCss = css.slice(0, 32_000);
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  resetWallpaperAccent(): void {
+    this.data.settings.wallpaper.accentColor = null;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+    this.showToast('已恢复默认强调色');
   }
 
   setDefaultEngine(engine: SearchEngineId): void {
@@ -541,6 +554,7 @@ class WorkbenchStore {
     }
 
     if (!silent) this.showToast(`正在获取「${target.title}」高清图标...`);
+    const { fetchAndNormalizeIcon } = await import('./icons/pipeline');
     const res = await fetchAndNormalizeIcon(
       target.url,
       target.title,
@@ -760,17 +774,21 @@ class WorkbenchStore {
 
   async uploadWallpaper(file: File): Promise<{ ok: boolean; error?: string }> {
     const { blur, dim } = this.data.settings.wallpaper;
-    const res = await processAndBakeWallpaper(file, blur, dim);
+    const wpMod = await import('./wallpaper');
+    const res = await wpMod.processAndBakeWallpaper(file, blur, dim);
     if (!res.ok) return res;
 
     if (this.wallpaperUrl) URL.revokeObjectURL(this.wallpaperUrl);
-    this.wallpaperUrl = await loadBakedWallpaperUrl();
+    this.wallpaperUrl = await wpMod.loadBakedWallpaperUrl();
     this.data.settings.wallpaper.enabled = true;
+    this.data.settings.wallpaper.accentColor = res.accentColor ?? null;
     this.data.settings.wallpaper.updatedAt = Date.now();
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
     void this.refreshStorageDiagnostics();
-    this.showToast('壁纸已离线预烘焙并启用');
+    this.showToast(
+      res.accentColor ? '壁纸已预烘焙并自动提取强调色' : '壁纸已离线预烘焙并启用'
+    );
     return { ok: true };
   }
 
@@ -786,7 +804,8 @@ class WorkbenchStore {
     }
 
     if (this.data.settings.wallpaper.enabled) {
-      const baked = await rebakeWallpaper(blur, dim);
+      const wpMod = await import('./wallpaper');
+      const baked = await wpMod.rebakeWallpaper(blur, dim);
       if (baked) {
         if (this.wallpaperUrl) URL.revokeObjectURL(this.wallpaperUrl);
         this.wallpaperUrl = URL.createObjectURL(baked);
@@ -802,8 +821,10 @@ class WorkbenchStore {
       URL.revokeObjectURL(this.wallpaperUrl);
       this.wallpaperUrl = null;
     }
-    await clearWallpaper();
+    const wpMod = await import('./wallpaper');
+    await wpMod.clearWallpaper();
     this.data.settings.wallpaper.enabled = false;
+    this.data.settings.wallpaper.accentColor = null;
     this.data.settings.wallpaper.updatedAt = null;
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
@@ -811,13 +832,14 @@ class WorkbenchStore {
     this.showToast('已清除自定义壁纸');
   }
 
-  // ===== Chrome 书签导入（纯前端 DOMParser） =====
+  // ===== Chrome 书签导入（纯前端 DOMParser，按需懒加载） =====
 
-  importChromeBookmarks(htmlText: string): {
+  async importChromeBookmarks(htmlText: string): Promise<{
     added: number;
     skipped: number;
     groupsCreated: number;
-  } {
+  }> {
+    const { parseChromeBookmarksHtml } = await import('./bookmarks');
     const parsed = parseChromeBookmarksHtml(htmlText);
     if (parsed.length === 0) {
       this.showToast('未在书签文件中检测到有效链接');

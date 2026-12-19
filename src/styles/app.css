@@ -8,6 +8,7 @@
 html {
   min-height: 100%;
   font-size: 16px;
+  scrollbar-gutter: stable;
   background-color: var(--bg-canvas);
   color: var(--fg-primary);
   font-family: var(--font-sans);
@@ -420,6 +421,25 @@ textarea {
   margin: 4px 0 0;
   font-size: 0.78125rem;
   color: var(--danger);
+}
+
+/* 极简同色图标模式（悬停单枚图标 220ms 柔和恢复原色） */
+:root[data-icon-style='monochrome'] .tile .brand-icon-wrap,
+:root[data-icon-style='monochrome'] .folder-tile .brand-icon-wrap {
+  filter: grayscale(1) contrast(1.06) opacity(0.88);
+  transition: filter 220ms var(--ease-smooth);
+}
+
+:root[data-theme='dark'][data-icon-style='monochrome'] .tile .brand-icon-wrap,
+:root[data-theme='dark'][data-icon-style='monochrome'] .folder-tile .brand-icon-wrap {
+  filter: grayscale(1) brightness(1.08) contrast(1.08) opacity(0.88);
+}
+
+:root[data-icon-style='monochrome'] .tile:hover .brand-icon-wrap,
+:root[data-icon-style='monochrome'] .tile:focus-visible .brand-icon-wrap,
+:root[data-icon-style='monochrome'] .folder-tile:hover .brand-icon-wrap,
+:root[data-icon-style='monochrome'] .folder-tile:focus-visible .brand-icon-wrap {
+  filter: grayscale(0) contrast(1) opacity(1);
 }
 
 @media (max-width: 768px) {

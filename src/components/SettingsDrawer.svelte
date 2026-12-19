@@ -144,7 +144,7 @@
     const file = input.files?.[0];
     if (!file) return;
     const text = await file.text();
-    store.importChromeBookmarks(text);
+    await store.importChromeBookmarks(text);
     input.value = '';
   }
 
@@ -252,6 +252,31 @@
             </div>
           </section>
 
+          <!-- 极简同色图标模式 -->
+          <section class="setting-sec">
+            <h3>图标色彩风格</h3>
+            <div class="segmented" role="radiogroup" aria-label="图标色彩风格">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={store.data.settings.iconStyle !== 'monochrome'}
+                class:active={store.data.settings.iconStyle !== 'monochrome'}
+                onclick={() => store.setIconStyle('color')}
+              >
+                原色图标
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={store.data.settings.iconStyle === 'monochrome'}
+                class:active={store.data.settings.iconStyle === 'monochrome'}
+                onclick={() => store.setIconStyle('monochrome')}
+              >
+                极简同色
+              </button>
+            </div>
+          </section>
+
           <!-- Canvas 离线预烘焙壁纸 -->
           <section class="setting-sec">
             <div class="sec-head-row">
@@ -314,6 +339,24 @@
                     onchange={applyWallpaperSliders}
                   />
                 </label>
+                {#if store.data.settings.wallpaper.accentColor}
+                  <div class="accent-row">
+                    <span class="accent-chip">
+                      <span
+                        class="accent-dot"
+                        style:background={store.data.settings.wallpaper.accentColor}
+                      ></span>
+                      <span>壁纸自动取色</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs"
+                      onclick={() => store.resetWallpaperAccent()}
+                    >
+                      恢复默认色
+                    </button>
+                  </div>
+                {/if}
               </div>
             {/if}
           </section>
@@ -569,6 +612,35 @@
             </dl>
           </section>
 
+          <!-- 极客折叠式自定义 CSS 逃生舱 -->
+          <section class="setting-sec">
+            <details class="custom-css-details">
+              <summary>高级：自定义 CSS</summary>
+              <div class="custom-css-body">
+                <p class="sec-hint">
+                  实时注入 <code>&lt;style id="wb-custom-css"&gt;</code> 并参与备份/Gist 同步。
+                </p>
+                <textarea
+                  class="field-input custom-css-input mono"
+                  rows="5"
+                  placeholder={'/* 例如：.clock-time { letter-spacing: -0.05em; } */'}
+                  value={store.data.settings.customCss}
+                  oninput={(e) =>
+                    store.setCustomCss((e.currentTarget as HTMLTextAreaElement).value)}
+                ></textarea>
+                <div class="custom-css-actions">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-xs"
+                    onclick={() => store.setCustomCss('')}
+                  >
+                    清空
+                  </button>
+                </div>
+              </div>
+            </details>
+          </section>
+
           <section class="setting-sec">
             <button
               type="button"
@@ -657,7 +729,8 @@
   .drawer-body {
     flex: 1;
     overflow-y: auto;
-    padding: 6px 20px 32px;
+    padding: 14px 20px 32px;
+    border-top: 1px solid var(--border-hairline);
     display: flex;
     flex-direction: column;
     gap: 22px;
@@ -936,6 +1009,65 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+  }
+
+  .accent-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-hairline);
+  }
+
+  .accent-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    color: var(--fg-secondary);
+  }
+
+  .accent-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+  }
+
+  .custom-css-details {
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
+    background: var(--bg-canvas);
+    overflow: hidden;
+  }
+
+  .custom-css-details summary {
+    padding: 10px 12px;
+    font-size: 0.78125rem;
+    font-weight: 600;
+    color: var(--fg-secondary);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .custom-css-body {
+    padding: 0 12px 12px;
+  }
+
+  .custom-css-input {
+    height: auto;
+    min-height: 96px;
+    padding: 8px 10px;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    resize: vertical;
+  }
+
+  .custom-css-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 6px;
   }
 
   .reset-btn {

@@ -8,7 +8,7 @@ export default defineConfig({
   },
   manifest: {
     name: 'Workbench · 个人工作台',
-    version: '1.0.0',
+    version: '1.1.0',
     description: '旗舰级双端个人新标签页与极速启动工作台',
     permissions: [
       'storage',

@@ -453,6 +453,7 @@ export function createDefaultState(): WorkbenchState {
     settings: {
       theme: 'atmosphere',
       iconSize: 'standard',
+      iconStyle: 'color',
       activeView: 'launcher',
       focusMode: false,
       defaultEngine: 'google',
@@ -468,8 +469,10 @@ export function createDefaultState(): WorkbenchState {
         blur: 6,
         dim: 28,
         updatedAt: null,
+        accentColor: null,
       },
       servicePanelCollapsed: false,
+      customCss: '',
     },
     updatedAt: now,
   };

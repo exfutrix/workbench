@@ -14,18 +14,103 @@
   import TopBar from '../../components/TopBar.svelte';
   import ViewSwitcher from '../../components/ViewSwitcher.svelte';
   import HeroHeader from '../../components/HeroHeader.svelte';
-  import FocusLayer from '../../components/FocusLayer.svelte';
   import LauncherGrid from '../../components/LauncherGrid.svelte';
-  import WorkspaceBento from '../../components/WorkspaceBento.svelte';
-  import CommandPalette from '../../components/CommandPalette.svelte';
-  import ShortcutModal from '../../components/ShortcutModal.svelte';
-  import MilestoneModal from '../../components/MilestoneModal.svelte';
-  import GroupModal from '../../components/GroupModal.svelte';
-  import FolderPopover from '../../components/FolderPopover.svelte';
-  import ConfirmModal from '../../components/ConfirmModal.svelte';
-  import SyncConflictModal from '../../components/SyncConflictModal.svelte';
-  import ContextMenu from '../../components/ContextMenu.svelte';
-  import SettingsDrawer from '../../components/SettingsDrawer.svelte';
+  import type FocusLayerType from '../../components/FocusLayer.svelte';
+  import type WorkspaceBentoType from '../../components/WorkspaceBento.svelte';
+  import type CommandPaletteType from '../../components/CommandPalette.svelte';
+  import type ShortcutModalType from '../../components/ShortcutModal.svelte';
+  import type MilestoneModalType from '../../components/MilestoneModal.svelte';
+  import type GroupModalType from '../../components/GroupModal.svelte';
+  import type FolderPopoverType from '../../components/FolderPopover.svelte';
+  import type ConfirmModalType from '../../components/ConfirmModal.svelte';
+  import type SyncConflictModalType from '../../components/SyncConflictModal.svelte';
+  import type ContextMenuType from '../../components/ContextMenu.svelte';
+  import type SettingsDrawerType from '../../components/SettingsDrawer.svelte';
+
+  // 首屏非必需重组件全部动态懒加载，确保 MV3 newtab 首屏稳压 <= 105 KB gz
+  let FocusLayerComp = $state<typeof FocusLayerType | null>(null);
+  let WorkspaceBentoComp = $state<typeof WorkspaceBentoType | null>(null);
+  let CommandPaletteComp = $state<typeof CommandPaletteType | null>(null);
+  let ShortcutModalComp = $state<typeof ShortcutModalType | null>(null);
+  let MilestoneModalComp = $state<typeof MilestoneModalType | null>(null);
+  let GroupModalComp = $state<typeof GroupModalType | null>(null);
+  let FolderPopoverComp = $state<typeof FolderPopoverType | null>(null);
+  let ConfirmModalComp = $state<typeof ConfirmModalType | null>(null);
+  let SyncConflictModalComp = $state<typeof SyncConflictModalType | null>(null);
+  let ContextMenuComp = $state<typeof ContextMenuType | null>(null);
+  let SettingsDrawerComp = $state<typeof SettingsDrawerType | null>(null);
+
+  const ensureFocusLayer = () => {
+    if (!FocusLayerComp) {
+      void import('../../components/FocusLayer.svelte').then((m) => (FocusLayerComp = m.default));
+    }
+  };
+  const ensureWorkspaceBento = () => {
+    if (!WorkspaceBentoComp) {
+      void import('../../components/WorkspaceBento.svelte').then(
+        (m) => (WorkspaceBentoComp = m.default)
+      );
+    }
+  };
+  const ensureCommandPalette = () => {
+    if (!CommandPaletteComp) {
+      void import('../../components/CommandPalette.svelte').then(
+        (m) => (CommandPaletteComp = m.default)
+      );
+    }
+  };
+  const ensureShortcutModal = () => {
+    if (!ShortcutModalComp) {
+      void import('../../components/ShortcutModal.svelte').then(
+        (m) => (ShortcutModalComp = m.default)
+      );
+    }
+  };
+  const ensureMilestoneModal = () => {
+    if (!MilestoneModalComp) {
+      void import('../../components/MilestoneModal.svelte').then(
+        (m) => (MilestoneModalComp = m.default)
+      );
+    }
+  };
+  const ensureGroupModal = () => {
+    if (!GroupModalComp) {
+      void import('../../components/GroupModal.svelte').then((m) => (GroupModalComp = m.default));
+    }
+  };
+  const ensureFolderPopover = () => {
+    if (!FolderPopoverComp) {
+      void import('../../components/FolderPopover.svelte').then(
+        (m) => (FolderPopoverComp = m.default)
+      );
+    }
+  };
+  const ensureConfirmModal = () => {
+    if (!ConfirmModalComp) {
+      void import('../../components/ConfirmModal.svelte').then(
+        (m) => (ConfirmModalComp = m.default)
+      );
+    }
+  };
+  const ensureSyncConflictModal = () => {
+    if (!SyncConflictModalComp) {
+      void import('../../components/SyncConflictModal.svelte').then(
+        (m) => (SyncConflictModalComp = m.default)
+      );
+    }
+  };
+  const ensureContextMenu = () => {
+    if (!ContextMenuComp) {
+      void import('../../components/ContextMenu.svelte').then((m) => (ContextMenuComp = m.default));
+    }
+  };
+  const ensureSettingsDrawer = () => {
+    if (!SettingsDrawerComp) {
+      void import('../../components/SettingsDrawer.svelte').then(
+        (m) => (SettingsDrawerComp = m.default)
+      );
+    }
+  };
 
   let paletteOpen = $state(false);
   let paletteInitialQuery = $state('');
@@ -78,8 +163,51 @@
     actions: [],
   });
 
+  $effect(() => {
+    if (store.data.settings.focusMode) ensureFocusLayer();
+    else if (store.data.settings.activeView === 'workspace') ensureWorkspaceBento();
+  });
+  $effect(() => {
+    if (paletteOpen) ensureCommandPalette();
+  });
+  $effect(() => {
+    if (shortcutModalOpen) ensureShortcutModal();
+  });
+  $effect(() => {
+    if (milestoneOpen) ensureMilestoneModal();
+  });
+  $effect(() => {
+    if (groupModalOpen) ensureGroupModal();
+  });
+  $effect(() => {
+    if (openFolderId !== null) ensureFolderPopover();
+  });
+  $effect(() => {
+    if (confirmState.open) ensureConfirmModal();
+  });
+  $effect(() => {
+    if (store.syncConflict !== null) ensureSyncConflictModal();
+  });
+  $effect(() => {
+    if (ctxState.open) ensureContextMenu();
+  });
+  $effect(() => {
+    if (settingsOpen) ensureSettingsDrawer();
+  });
+
   onMount(() => {
     void store.init();
+
+    // 空闲时静默预取工作台与专注态，确保切页依然零等待
+    const prefetchViews = () => {
+      ensureWorkspaceBento();
+      ensureFocusLayer();
+    };
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(prefetchViews);
+    } else {
+      setTimeout(prefetchViews, 900);
+    }
 
     // 仅当用户显式开启“空闲静默检查”时，才延迟懒加载 gist 模块检查 ETag
     try {
@@ -402,7 +530,9 @@
           in:popSoft={{ duration: 180, delay: 70, y: 6, scale: 0.994 }}
           out:fadeSoft={{ duration: 75 }}
         >
-          <WorkspaceBento onEditMilestone={() => (milestoneOpen = true)} />
+          {#if WorkspaceBentoComp}
+            <WorkspaceBentoComp onEditMilestone={() => (milestoneOpen = true)} />
+          {/if}
         </div>
       {:else if currentMode === 'focus'}
         <div
@@ -410,7 +540,9 @@
           in:popSoft={{ duration: 220, delay: 70, y: 0, scale: 0.985 }}
           out:fadeSoft={{ duration: 75 }}
         >
-          <FocusLayer />
+          {#if FocusLayerComp}
+            <FocusLayerComp />
+          {/if}
         </div>
       {:else}
         <div
@@ -433,6 +565,7 @@
           />
 
           <LauncherGrid
+            shortcutsDisabled={isOverlayOpen()}
             onAddShortcut={(groupId) => {
               editingShortcut = null;
               shortcutDefaultGroup = groupId;
@@ -487,77 +620,95 @@
   </main>
 </div>
 
-<!-- Layer 3：0ms 全局命令面板 -->
-<CommandPalette
-  open={paletteOpen}
-  initialQuery={paletteInitialQuery}
-  onClose={closePalette}
-  onRunCommand={handleRunCommand}
-/>
+<!-- Layer 3：Spotlight 浮层（按需懒加载） -->
+{#if CommandPaletteComp}
+  <CommandPaletteComp
+    open={paletteOpen}
+    initialQuery={paletteInitialQuery}
+    onClose={closePalette}
+    onRunCommand={handleRunCommand}
+  />
+{/if}
 
-<!-- 弹窗与抽屉 -->
-<ShortcutModal
-  open={shortcutModalOpen}
-  editing={editingShortcut}
-  defaultGroupId={shortcutDefaultGroup}
-  onClose={() => (shortcutModalOpen = false)}
-/>
+<!-- 弹窗与抽屉（全部按需懒加载） -->
+{#if ShortcutModalComp}
+  <ShortcutModalComp
+    open={shortcutModalOpen}
+    editing={editingShortcut}
+    defaultGroupId={shortcutDefaultGroup}
+    onClose={() => (shortcutModalOpen = false)}
+  />
+{/if}
 
-<MilestoneModal
-  open={milestoneOpen}
-  onClose={() => (milestoneOpen = false)}
-/>
+{#if MilestoneModalComp}
+  <MilestoneModalComp
+    open={milestoneOpen}
+    onClose={() => (milestoneOpen = false)}
+  />
+{/if}
 
-<GroupModal
-  open={groupModalOpen}
-  mode={groupModalMode}
-  editingGroup={editingGroup}
-  editingFolder={editingFolder}
-  onClose={() => (groupModalOpen = false)}
-/>
+{#if GroupModalComp}
+  <GroupModalComp
+    open={groupModalOpen}
+    mode={groupModalMode}
+    editingGroup={editingGroup}
+    editingFolder={editingFolder}
+    onClose={() => (groupModalOpen = false)}
+  />
+{/if}
 
-<FolderPopover
-  folder={activeFolder}
-  onClose={() => (openFolderId = null)}
-  onEditShortcut={(item) => {
-    editingShortcut = item;
-    shortcutDefaultGroup = item.groupId;
-    shortcutModalOpen = true;
-  }}
-  onOpenContextMenu={(x, y, actions) => {
-    ctxState = { open: true, x, y, actions };
-  }}
-/>
+{#if FolderPopoverComp}
+  <FolderPopoverComp
+    folder={activeFolder}
+    onClose={() => (openFolderId = null)}
+    onEditShortcut={(item) => {
+      editingShortcut = item;
+      shortcutDefaultGroup = item.groupId;
+      shortcutModalOpen = true;
+    }}
+    onOpenContextMenu={(x, y, actions) => {
+      ctxState = { open: true, x, y, actions };
+    }}
+  />
+{/if}
 
-<ConfirmModal
-  open={confirmState.open}
-  title={confirmState.title}
-  message={confirmState.message}
-  confirmLabel={confirmState.confirmLabel}
-  danger={confirmState.danger}
-  onConfirm={confirmState.onConfirm}
-  onCancel={() => (confirmState.open = false)}
-/>
+{#if ConfirmModalComp}
+  <ConfirmModalComp
+    open={confirmState.open}
+    title={confirmState.title}
+    message={confirmState.message}
+    confirmLabel={confirmState.confirmLabel}
+    danger={confirmState.danger}
+    onConfirm={confirmState.onConfirm}
+    onCancel={() => (confirmState.open = false)}
+  />
+{/if}
 
-<ContextMenu
-  open={ctxState.open}
-  x={ctxState.x}
-  y={ctxState.y}
-  actions={ctxState.actions}
-  onClose={() => (ctxState.open = false)}
-/>
+{#if ContextMenuComp}
+  <ContextMenuComp
+    open={ctxState.open}
+    x={ctxState.x}
+    y={ctxState.y}
+    actions={ctxState.actions}
+    onClose={() => (ctxState.open = false)}
+  />
+{/if}
 
-<SettingsDrawer
-  open={settingsOpen}
-  initialTab={settingsInitialTab}
-  onClose={() => (settingsOpen = false)}
-  onTriggerSync={() => triggerCloudSync()}
-/>
+{#if SettingsDrawerComp}
+  <SettingsDrawerComp
+    open={settingsOpen}
+    initialTab={settingsInitialTab}
+    onClose={() => (settingsOpen = false)}
+    onTriggerSync={() => triggerCloudSync()}
+  />
+{/if}
 
-<SyncConflictModal
-  onResolve={(resolution) => void triggerCloudSync(resolution)}
-  onCancel={() => (store.syncConflict = null)}
-/>
+{#if SyncConflictModalComp}
+  <SyncConflictModalComp
+    onResolve={(resolution) => void triggerCloudSync(resolution)}
+    onCancel={() => (store.syncConflict = null)}
+  />
+{/if}
 
 {#if store.toast}
   <div class="wb-toast-wrap" role="status" aria-live="polite">
