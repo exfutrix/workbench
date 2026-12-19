@@ -116,8 +116,8 @@
   --list-row-hover: rgba(15, 23, 42, 0.032);
 }
 
-/* 工作台态下阴影倾向同步切为淡靛紫柔光 */
-:root[data-theme='atmosphere'][data-view='workspace'] {
+/* 工作台态下阴影倾向同步切为淡靛紫柔光（专注态保持冰川浅蓝） */
+:root[data-theme='atmosphere'][data-view='workspace']:not([data-focus-mode='on']) {
   --bg-canvas: #faf9ff;
   --bg-canvas-layer: #faf9ff;
   --accent: oklch(0.49 0.145 274);
