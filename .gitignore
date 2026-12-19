@@ -24,3 +24,6 @@ Thumbs.db
 # 临时测试产物
 qa-screenshots/
 *.tmp
+
+# 发布压缩包
+*.zip
