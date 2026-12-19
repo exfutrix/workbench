@@ -1,0 +1,231 @@
+export type ThemeId = 'paper' | 'dark' | 'apple' | 'mist';
+export type IconSize = 'standard' | 'compact';
+export type ViewLayer = 'launcher' | 'workspace';
+export type IconMode = 'builtin' | 'auto' | 'cover' | 'badge';
+export type NormalizedIconMode = 'full-bleed' | 'framed' | 'badge';
+export type SearchEngineId = 'google' | 'github' | 'bilibili' | 'local';
+
+export type BuiltinIconId =
+  | 'chatgpt'
+  | 'grok'
+  | 'deepseek'
+  | 'claude'
+  | 'github'
+  | 'peaktome'
+  | 'supportops'
+  | 'obsidian'
+  | 'youtube'
+  | 'bilibili';
+
+export interface Group {
+  id: string;
+  name: string;
+  order: number;
+}
+
+export interface Folder {
+  id: string;
+  groupId: string;
+  name: string;
+  order: number;
+}
+
+export interface ShortcutItem {
+  id: string;
+  groupId: string;
+  folderId?: string | null;
+  title: string;
+  url: string;
+  altUrl?: string;
+  alias: string;
+  isSearchTemplate?: boolean;
+  iconMode: IconMode;
+  builtinIcon?: BuiltinIconId;
+  iconCacheKey?: string;
+  normalizedMode?: 'full-bleed' | 'framed';
+  iconNeedsLightPlate?: boolean;
+  iconNeedsDarkPlate?: boolean;
+  badgeColor: string;
+  badgeText: string;
+  keywords?: string[];
+  visitTimestamps: number[];
+  visitCount: number;
+  lastVisitedAt: number | null;
+  order: number;
+}
+
+export interface Milestone {
+  title: string;
+  targetDate: string;
+  startDate: string;
+}
+
+export interface TodoItem {
+  id: string;
+  text: string;
+  done: boolean;
+  createdAt: number;
+}
+
+export interface SnippetItem {
+  id: string;
+  label: string;
+  command: string;
+  kind?: 'cli' | 'prompt';
+}
+
+export interface ObsidianSettings {
+  vault: string;
+  dailyPath: string;
+}
+
+export interface WallpaperSettings {
+  enabled: boolean;
+  blur: number;
+  dim: number;
+  updatedAt: number | null;
+}
+
+export interface CachedIconRecord {
+  key: string;
+  blob: Blob;
+  mode: 'full-bleed' | 'framed';
+  luminance: number;
+  needsLightPlate: boolean;
+  needsDarkPlate: boolean;
+  sourceTier: 1 | 2 | 3;
+  updatedAt: number;
+}
+
+export interface AppSettings {
+  theme: ThemeId;
+  iconSize: IconSize;
+  activeView: ViewLayer;
+  focusMode: boolean;
+  defaultEngine: SearchEngineId;
+  activeGroupId: string;
+  lastPopupGroupId: string;
+  closeTabsAfterArchive: boolean;
+  obsidian: ObsidianSettings;
+  wallpaper: WallpaperSettings;
+  servicePanelCollapsed: boolean;
+}
+
+export interface WorkbenchState {
+  version: 3;
+  milestone: Milestone;
+  dailyFocus: string;
+  groups: Group[];
+  folders: Folder[];
+  shortcuts: ShortcutItem[];
+  todos: TodoItem[];
+  snippets: SnippetItem[];
+  settings: AppSettings;
+  updatedAt: number;
+}
+
+export interface DailySnapshot {
+  date: string;
+  savedAt: number;
+  state: WorkbenchState;
+}
+
+export interface SearchEngineDef {
+  id: SearchEngineId;
+  bang: string;
+  name: string;
+  shortLabel: string;
+  urlTemplate: string;
+}
+
+export type PaletteResultKind =
+  | 'command'
+  | 'open-tab'
+  | 'shortcut'
+  | 'math'
+  | 'direct-url'
+  | 'bang-search'
+  | 'template-search'
+  | 'fallback-search';
+
+export interface PaletteItem {
+  id: string;
+  kind: PaletteResultKind;
+  section: string;
+  sectionOrder: number;
+  title: string;
+  subtitle: string;
+  alias?: string;
+  url?: string;
+  altUrl?: string;
+  shortcutId?: string;
+  tabId?: number;
+  windowId?: number;
+  folderName?: string;
+  builtinIcon?: BuiltinIconId;
+  iconMode?: IconMode;
+  iconCacheKey?: string;
+  normalizedMode?: 'full-bleed' | 'framed';
+  iconNeedsLightPlate?: boolean;
+  iconNeedsDarkPlate?: boolean;
+  badgeColor?: string;
+  badgeText?: string;
+  mathValue?: string;
+  commandId?: string;
+  score: number;
+  isExactAlias?: boolean;
+}
+
+export interface ContextMenuAction {
+  id: string;
+  label: string;
+  danger?: boolean;
+  disabled?: boolean;
+  dividerBefore?: boolean;
+  onSelect: () => void;
+}
+
+export interface OpenTabInfo {
+  id: number;
+  windowId: number;
+  title: string;
+  url: string;
+}
+
+export interface GistSyncCredentials {
+  token: string;
+  gistId: string;
+  passphrase: string;
+  baseEtag: string;
+  lastSyncAt: number | null;
+  lastSyncedUpdatedAt: number | null;
+  autoCheckOnIdle: boolean;
+}
+
+export interface SyncConflictSummary {
+  localUpdatedAt: number;
+  remoteUpdatedAt: number;
+  localCounts: {
+    groups: number;
+    shortcuts: number;
+    todos: number;
+    snippets: number;
+  };
+  remoteCounts: {
+    groups: number;
+    shortcuts: number;
+    todos: number;
+    snippets: number;
+  };
+}
+
+export type SyncResolution =
+  | 'push-overwrite'
+  | 'pull-overwrite'
+  | 'smart-merge';
+
+export interface ActiveSyncConflict {
+  remoteEtag: string;
+  remoteState: WorkbenchState;
+  summary: SyncConflictSummary;
+}

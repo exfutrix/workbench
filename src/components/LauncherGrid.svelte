@@ -1,0 +1,858 @@
+<script lang="ts">
+  import Plus from 'lucide-svelte/icons/plus';
+  import {
+    draggable,
+    dropTargetForElements,
+    monitorForElements,
+  } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+  import { combine } from '@atlaskit/pragmatic-drag-and-drop/combine';
+  import { store } from '$lib/store.svelte';
+  import type { ContextMenuAction, Folder, Group, ShortcutItem } from '$lib/types';
+  import AppBrandIcon from './AppBrandIcon.svelte';
+
+  type TopEntry =
+    | { kind: 'shortcut'; id: string; order: number; groupId: string; data: ShortcutItem }
+    | { kind: 'folder'; id: string; order: number; groupId: string; data: Folder; items: ShortcutItem[] };
+
+  interface Props {
+    onAddShortcut: (groupId?: string) => void;
+    onEditShortcut: (item: ShortcutItem) => void;
+    onOpenFolder: (folder: Folder) => void;
+    onOpenContextMenu: (x: number, y: number, actions: ContextMenuAction[]) => void;
+    onConfirmOpenGroup: (groupId: string, groupName: string, count: number) => void;
+    onRenameGroup: (group: Group) => void;
+    onCreateGroup: () => void;
+    onRenameFolder: (folder: Folder) => void;
+  }
+
+  let {
+    onAddShortcut,
+    onEditShortcut,
+    onOpenFolder,
+    onOpenContextMenu,
+    onConfirmOpenGroup,
+    onRenameGroup,
+    onCreateGroup,
+    onRenameFolder,
+  }: Props = $props();
+
+  let draggingKey = $state<string | null>(null);
+  let hoverTargetKey = $state<string | null>(null);
+  let hoverMode = $state<'before' | 'after' | 'merge' | null>(null);
+  let hoverGroupId = $state<string | null>(null);
+  let dwellTimer: ReturnType<typeof setTimeout> | null = null;
+  let dwellTargetKey: string | null = null;
+
+  // 无障碍键盘排序状态
+  let kbPickKey = $state<string | null>(null);
+  let kbBackupOrder: Array<{ kind: 'shortcut' | 'folder'; id: string; order: number }> = [];
+  let kbAnnouncement = $state('');
+
+  let orderedGroups = $derived(
+    [...store.data.groups].sort((a, b) => a.order - b.order)
+  );
+
+  let visibleEntries = $derived.by<TopEntry[]>(() => {
+    const active = store.data.settings.activeGroupId;
+    const scList: TopEntry[] = store.data.shortcuts
+      .filter((s) => !s.folderId && (active === 'all' || s.groupId === active))
+      .map((s) => ({
+        kind: 'shortcut' as const,
+        id: s.id,
+        order: s.order,
+        groupId: s.groupId,
+        data: s,
+      }));
+
+    const fldList: TopEntry[] = store.data.folders
+      .filter((f) => active === 'all' || f.groupId === active)
+      .map((f) => ({
+        kind: 'folder' as const,
+        id: f.id,
+        order: f.order,
+        groupId: f.groupId,
+        data: f,
+        items: store.data.shortcuts
+          .filter((s) => s.folderId === f.id)
+          .sort((a, b) => a.order - b.order),
+      }));
+
+    return [...scList, ...fldList].sort((a, b) => a.order - b.order);
+  });
+
+  function clearDwell() {
+    if (dwellTimer) {
+      clearTimeout(dwellTimer);
+      dwellTimer = null;
+    }
+    dwellTargetKey = null;
+  }
+
+  function resetDragState() {
+    clearDwell();
+    draggingKey = null;
+    hoverTargetKey = null;
+    hoverMode = null;
+    hoverGroupId = null;
+  }
+
+  $effect(() => {
+    return monitorForElements({
+      onDragStart({ source }) {
+        const d = source.data;
+        if (typeof d.kind === 'string' && typeof d.id === 'string') {
+          draggingKey = `${d.kind}:${d.id}`;
+        }
+      },
+      onDrop({ source, location }) {
+        const srcKind = source.data.kind as 'shortcut' | 'folder' | undefined;
+        const srcId = source.data.id as string | undefined;
+        const capturedMode = hoverMode;
+        const dropTarget = location.current.dropTargets[0];
+
+        if (!srcKind || !srcId || !dropTarget) {
+          // 拖至非法区域自动事务回滚，不修改任何状态
+          resetDragState();
+          return;
+        }
+
+        const tType = dropTarget.data.targetType;
+        if (tType === 'group') {
+          const targetGroupId = dropTarget.data.groupId as string;
+          if (targetGroupId && targetGroupId !== 'all') {
+            store.moveEntryToGroup(srcKind, srcId, targetGroupId);
+          }
+          resetDragState();
+          return;
+        }
+
+        if (tType === 'entry') {
+          const tgtKind = dropTarget.data.kind as 'shortcut' | 'folder';
+          const tgtId = dropTarget.data.id as string;
+          if (srcKind === tgtKind && srcId === tgtId) {
+            resetDragState();
+            return;
+          }
+
+          if (capturedMode === 'merge' && srcKind === 'shortcut') {
+            store.mergeIntoFolder(srcId, tgtId, tgtKind);
+          } else {
+            const edge: 'before' | 'after' =
+              capturedMode === 'after' ? 'after' : 'before';
+            store.reorderTopLevel(srcKind, srcId, tgtKind, tgtId, edge);
+          }
+        }
+
+        resetDragState();
+      },
+    });
+  });
+
+  function entryDnD(
+    node: HTMLElement,
+    params: { kind: 'shortcut' | 'folder'; id: string }
+  ) {
+    let current = params;
+    const key = () => `${current.kind}:${current.id}`;
+
+    const cleanup = combine(
+      draggable({
+        element: node,
+        getInitialData: () => ({ kind: current.kind, id: current.id }),
+      }),
+      dropTargetForElements({
+        element: node,
+        getData: () => ({
+          targetType: 'entry',
+          kind: current.kind,
+          id: current.id,
+        }),
+        onDragEnter() {
+          hoverTargetKey = key();
+        },
+        onDrag({ location, source }) {
+          const srcKind = source.data.kind;
+          const srcId = source.data.id;
+          if (srcKind === current.kind && srcId === current.id) return;
+
+          const rect = node.getBoundingClientRect();
+          const relX = (location.current.input.clientX - rect.left) / Math.max(1, rect.width);
+          hoverTargetKey = key();
+
+          // 中心区域（28% - 72%）且源为快捷方式时，停顿 350ms 高亮合并文件夹
+          if (srcKind === 'shortcut' && relX > 0.28 && relX < 0.72) {
+            if (dwellTargetKey !== key()) {
+              clearDwell();
+              dwellTargetKey = key();
+              hoverMode = relX < 0.5 ? 'before' : 'after';
+              dwellTimer = setTimeout(() => {
+                if (hoverTargetKey === key()) {
+                  hoverMode = 'merge';
+                }
+              }, 350);
+            }
+          } else {
+            clearDwell();
+            hoverMode = relX >= 0.5 ? 'after' : 'before';
+          }
+        },
+        onDragLeave() {
+          if (hoverTargetKey === key()) {
+            clearDwell();
+            hoverTargetKey = null;
+            hoverMode = null;
+          }
+        },
+      })
+    );
+
+    return {
+      update(next: { kind: 'shortcut' | 'folder'; id: string }) {
+        current = next;
+      },
+      destroy() {
+        clearDwell();
+        cleanup();
+      },
+    };
+  }
+
+  function groupDropTarget(node: HTMLElement, groupId: string) {
+    let currentId = groupId;
+    const cleanup = dropTargetForElements({
+      element: node,
+      getData: () => ({ targetType: 'group', groupId: currentId }),
+      onDragEnter() {
+        if (currentId !== 'all') hoverGroupId = currentId;
+      },
+      onDragLeave() {
+        if (hoverGroupId === currentId) hoverGroupId = null;
+      },
+    });
+    return {
+      update(nextId: string) {
+        currentId = nextId;
+      },
+      destroy: cleanup,
+    };
+  }
+
+  // 无障碍键盘排序：Space 拾起 -> 方向键移位 -> Space/Enter 落位 / Esc 取消
+  function handleEntryKeydown(e: KeyboardEvent, entry: TopEntry) {
+    const key = `${entry.kind}:${entry.id}`;
+
+    if (kbPickKey === null) {
+      if (e.key === ' ') {
+        e.preventDefault();
+        kbPickKey = key;
+        kbBackupOrder = [
+          ...store.data.shortcuts.map((s) => ({
+            kind: 'shortcut' as const,
+            id: s.id,
+            order: s.order,
+          })),
+          ...store.data.folders.map((f) => ({
+            kind: 'folder' as const,
+            id: f.id,
+            order: f.order,
+          })),
+        ];
+        const name = entry.kind === 'shortcut' ? entry.data.title : entry.data.name;
+        kbAnnouncement = `已拾起「${name}」，使用方向键移动，按空格确认，Esc 取消`;
+      }
+      return;
+    }
+
+    if (kbPickKey !== key) return;
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      // 回滚到拾起前顺序
+      for (const snap of kbBackupOrder) {
+        if (snap.kind === 'shortcut') {
+          const s = store.data.shortcuts.find((x) => x.id === snap.id);
+          if (s) s.order = snap.order;
+        } else {
+          const f = store.data.folders.find((x) => x.id === snap.id);
+          if (f) f.order = snap.order;
+        }
+      }
+      kbPickKey = null;
+      kbAnnouncement = '已取消移动并恢复原位';
+      return;
+    }
+
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      kbPickKey = null;
+      kbAnnouncement = '已放置新位置';
+      store.showToast('已完成键盘排序（Ctrl+Z 可撤销）');
+      return;
+    }
+
+    const idx = visibleEntries.findIndex(
+      (item) => `${item.kind}:${item.id}` === key
+    );
+    if (idx === -1) return;
+
+    let delta = 0;
+    if (e.key === 'ArrowLeft') delta = -1;
+    else if (e.key === 'ArrowRight') delta = 1;
+    else if (e.key === 'ArrowUp') delta = -4;
+    else if (e.key === 'ArrowDown') delta = 4;
+
+    if (delta !== 0) {
+      e.preventDefault();
+      const targetIdx = Math.max(
+        0,
+        Math.min(visibleEntries.length - 1, idx + delta)
+      );
+      if (targetIdx !== idx) {
+        const tgt = visibleEntries[targetIdx];
+        store.reorderTopLevel(
+          entry.kind,
+          entry.id,
+          tgt.kind,
+          tgt.id,
+          delta > 0 ? 'after' : 'before'
+        );
+        kbAnnouncement = `已移动到第 ${targetIdx + 1} 位`;
+      }
+    }
+  }
+
+  function handleGroupContext(e: MouseEvent, group: Group) {
+    e.preventDefault();
+    const count = store.data.shortcuts.filter((s) => s.groupId === group.id).length;
+    const actions: ContextMenuAction[] = [
+      {
+        id: 'open-all',
+        label: `打开整组所有链接 (${count})`,
+        disabled: count === 0,
+        onSelect: () => {
+          if (count > 8) {
+            onConfirmOpenGroup(group.id, group.name, count);
+          } else {
+            store.openGroupLinks(group.id);
+          }
+        },
+      },
+      {
+        id: 'rename',
+        label: '重命名分组',
+        dividerBefore: true,
+        onSelect: () => onRenameGroup(group),
+      },
+      {
+        id: 'delete',
+        label: '删除分组',
+        danger: true,
+        disabled: store.data.groups.length <= 1,
+        onSelect: () => store.deleteGroup(group.id),
+      },
+    ];
+    onOpenContextMenu(e.clientX, e.clientY, actions);
+  }
+
+  function handleTileContext(e: MouseEvent, item: ShortcutItem) {
+    e.preventDefault();
+    const actions: ContextMenuAction[] = [
+      {
+        id: 'open-new',
+        label: '新标签页打开',
+        onSelect: () => store.openUrl(item.url, { newTab: true, shortcutId: item.id }),
+      },
+    ];
+
+    if (item.altUrl) {
+      actions.push({
+        id: 'open-alt',
+        label: '打开备用 / 本地地址',
+        onSelect: () =>
+          store.openUrl(item.altUrl!, { newTab: true, shortcutId: item.id }),
+      });
+    }
+
+    actions.push(
+      {
+        id: 'refresh-icon',
+        label: '刷新高清图标',
+        dividerBefore: true,
+        onSelect: () => void store.refreshShortcutIcon(item.id, false),
+      },
+      {
+        id: 'edit',
+        label: '编辑快捷方式',
+        onSelect: () => onEditShortcut(item),
+      }
+    );
+
+    for (const grp of orderedGroups) {
+      if (grp.id === item.groupId) continue;
+      actions.push({
+        id: `move-${grp.id}`,
+        label: `移至「${grp.name}」`,
+        onSelect: () => store.moveEntryToGroup('shortcut', item.id, grp.id),
+      });
+    }
+
+    actions.push({
+      id: 'delete',
+      label: '删除',
+      danger: true,
+      dividerBefore: true,
+      onSelect: () => store.deleteShortcut(item.id),
+    });
+
+    onOpenContextMenu(e.clientX, e.clientY, actions);
+  }
+
+  function handleFolderContext(e: MouseEvent, folder: Folder) {
+    e.preventDefault();
+    const actions: ContextMenuAction[] = [
+      {
+        id: 'open',
+        label: '展开文件夹',
+        onSelect: () => onOpenFolder(folder),
+      },
+      {
+        id: 'rename',
+        label: '重命名文件夹',
+        dividerBefore: true,
+        onSelect: () => onRenameFolder(folder),
+      },
+    ];
+
+    for (const grp of orderedGroups) {
+      if (grp.id === folder.groupId) continue;
+      actions.push({
+        id: `move-fld-${grp.id}`,
+        label: `移至「${grp.name}」`,
+        onSelect: () => store.moveEntryToGroup('folder', folder.id, grp.id),
+      });
+    }
+
+    actions.push({
+      id: 'dissolve',
+      label: '解散文件夹',
+      danger: true,
+      dividerBefore: true,
+      onSelect: () => store.dissolveFolder(folder.id),
+    });
+
+    onOpenContextMenu(e.clientX, e.clientY, actions);
+  }
+
+  function handleTileClick(e: MouseEvent, item: ShortcutItem) {
+    e.preventDefault();
+    if (kbPickKey !== null) return;
+    const useAlt = e.ctrlKey && e.shiftKey && item.altUrl;
+    const targetUrl = useAlt ? item.altUrl! : item.url;
+    const newTab = e.ctrlKey || e.metaKey;
+    store.openUrl(targetUrl, { newTab, shortcutId: item.id });
+  }
+</script>
+
+<section class="launcher" aria-label="快捷方式启动墙">
+  <span class="sr-only" aria-live="polite">{kbAnnouncement}</span>
+
+  <div class="group-bar" role="tablist" aria-label="分组筛选">
+    <button
+      type="button"
+      role="tab"
+      class="group-pill"
+      class:active={store.data.settings.activeGroupId === 'all'}
+      aria-selected={store.data.settings.activeGroupId === 'all'}
+      onclick={() => store.setActiveGroup('all')}
+    >
+      全部
+    </button>
+
+    {#each orderedGroups as grp (grp.id)}
+      <button
+        type="button"
+        role="tab"
+        class="group-pill"
+        class:active={store.data.settings.activeGroupId === grp.id}
+        class:is-drop-group={hoverGroupId === grp.id}
+        aria-selected={store.data.settings.activeGroupId === grp.id}
+        use:groupDropTarget={grp.id}
+        onclick={() => store.setActiveGroup(grp.id)}
+        oncontextmenu={(e) => handleGroupContext(e, grp)}
+        title="右键管理分组；拖拽磁贴到此可跨组移动"
+      >
+        {grp.name}
+      </button>
+    {/each}
+
+    <button
+      type="button"
+      class="group-pill group-add"
+      onclick={onCreateGroup}
+      aria-label="新建分组"
+      title="新建分组"
+    >
+      <Plus size={14} strokeWidth={1.75} />
+    </button>
+  </div>
+
+  <div class="tile-grid">
+    {#each visibleEntries as entry (`${entry.kind}:${entry.id}`)}
+      {@const eKey = `${entry.kind}:${entry.id}`}
+      {@const isTarget = hoverTargetKey === eKey && draggingKey !== eKey}
+      {#if entry.kind === 'shortcut'}
+        {@const item = entry.data}
+        <a
+          href={item.url}
+          class="tile"
+          class:is-dragging={draggingKey === eKey}
+          class:is-picked={kbPickKey === eKey}
+          class:drop-before={isTarget && hoverMode === 'before'}
+          class:drop-after={isTarget && hoverMode === 'after'}
+          class:drop-merge={isTarget && hoverMode === 'merge'}
+          use:entryDnD={{ kind: 'shortcut', id: item.id }}
+          onclick={(e) => handleTileClick(e, item)}
+          oncontextmenu={(e) => handleTileContext(e, item)}
+          onkeydown={(e) => handleEntryKeydown(e, entry)}
+          title={item.alias ? `${item.title} · 短码: ${item.alias}` : item.title}
+        >
+          <span class="tile-icon squircle">
+            <AppBrandIcon
+              title={item.title}
+              url={item.url}
+              iconMode={item.iconMode}
+              builtinIcon={item.builtinIcon}
+              iconCacheKey={item.iconCacheKey}
+              normalizedMode={item.normalizedMode}
+              iconNeedsLightPlate={item.iconNeedsLightPlate}
+              iconNeedsDarkPlate={item.iconNeedsDarkPlate}
+              badgeColor={item.badgeColor}
+              badgeText={item.badgeText}
+              size={store.data.settings.iconSize === 'compact' ? 24 : 28}
+            />
+            {#if item.alias}
+              <span class="tile-alias mono" aria-hidden="true">{item.alias}</span>
+            {/if}
+          </span>
+          <span class="tile-label">{item.title}</span>
+        </a>
+      {:else}
+        {@const fld = entry.data}
+        <button
+          type="button"
+          class="tile tile-folder"
+          class:is-dragging={draggingKey === eKey}
+          class:is-picked={kbPickKey === eKey}
+          class:drop-before={isTarget && hoverMode === 'before'}
+          class:drop-after={isTarget && hoverMode === 'after'}
+          class:drop-merge={isTarget && hoverMode === 'merge'}
+          use:entryDnD={{ kind: 'folder', id: fld.id }}
+          onclick={() => {
+            if (kbPickKey === null) onOpenFolder(fld);
+          }}
+          oncontextmenu={(e) => handleFolderContext(e, fld)}
+          onkeydown={(e) => handleEntryKeydown(e, entry)}
+          title={`文件夹「${fld.name}」· ${entry.items.length} 项`}
+        >
+          <span class="tile-icon folder-box squircle">
+            <span class="folder-mini-grid">
+              {#each entry.items.slice(0, 4) as mini (mini.id)}
+                <span class="mini-cell">
+                  <AppBrandIcon
+                    title={mini.title}
+                    url={mini.url}
+                    iconMode={mini.iconMode}
+                    builtinIcon={mini.builtinIcon}
+                    iconCacheKey={mini.iconCacheKey}
+                    normalizedMode={mini.normalizedMode}
+                    iconNeedsLightPlate={mini.iconNeedsLightPlate}
+                    iconNeedsDarkPlate={mini.iconNeedsDarkPlate}
+                    badgeColor={mini.badgeColor}
+                    badgeText={mini.badgeText}
+                    size={12}
+                  />
+                </span>
+              {/each}
+            </span>
+          </span>
+          <span class="tile-label">{fld.name}</span>
+        </button>
+      {/if}
+    {/each}
+
+    <button
+      type="button"
+      class="tile tile-add"
+      onclick={() =>
+        onAddShortcut(
+          store.data.settings.activeGroupId === 'all'
+            ? undefined
+            : store.data.settings.activeGroupId
+        )}
+    >
+      <span class="tile-icon tile-icon-dashed squircle">
+        <Plus size={22} strokeWidth={1.75} />
+      </span>
+      <span class="tile-label">添加</span>
+    </button>
+  </div>
+
+  {#if kbPickKey !== null}
+    <div class="kb-sort-banner" role="status">
+      键盘排序模式：方向键移动 · <kbd class="kbd">Space</kbd> 放置 · <kbd class="kbd">Esc</kbd> 取消
+    </div>
+  {/if}
+</section>
+
+<style>
+  .launcher {
+    width: 100%;
+    max-width: 1020px;
+    margin-top: 30px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .group-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-bottom: 24px;
+  }
+
+  /* 分组切换高频动作：严格 0ms 无动画 */
+  .group-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    padding: 0 13px;
+    border-radius: var(--r-pill);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-secondary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    transition: none;
+  }
+
+  .group-pill:hover {
+    background: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  .group-pill.active {
+    background: var(--bg-active-pill);
+    color: var(--fg-active-pill);
+  }
+
+  .group-pill.is-drop-group {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .group-add {
+    width: 30px;
+    padding: 0;
+    border-color: var(--border-hairline);
+    color: var(--fg-muted);
+  }
+
+  .group-add:hover {
+    border-color: var(--border-strong);
+    color: var(--fg-primary);
+  }
+
+  /* 桌面 6-8 列舒展网格，确保 SupportOps-Agent 不截断 */
+  .tile-grid {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    justify-items: center;
+    gap: 18px 8px;
+  }
+
+  .tile {
+    position: relative;
+    width: 100%;
+    max-width: 136px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 9px;
+    padding: 10px 4px;
+    border-radius: 16px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-primary);
+    text-decoration: none;
+    transition: transform var(--dur-mid) var(--ease-out),
+      background-color var(--dur-mid) var(--ease-out),
+      border-color var(--dur-mid) var(--ease-out);
+  }
+
+  .tile:hover {
+    transform: translateY(-2px);
+  }
+
+  .tile:active {
+    transform: scale(0.96);
+  }
+
+  .tile.is-dragging {
+    opacity: 0.38;
+  }
+
+  .tile.is-picked {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: var(--shadow-tile-hover);
+  }
+
+  .tile.drop-before::before,
+  .tile.drop-after::after {
+    content: '';
+    position: absolute;
+    top: 12px;
+    bottom: 12px;
+    width: 3px;
+    border-radius: 99px;
+    background: var(--accent);
+  }
+
+  .tile.drop-before::before {
+    left: -2px;
+  }
+
+  .tile.drop-after::after {
+    right: -2px;
+  }
+
+  .tile.drop-merge .tile-icon {
+    box-shadow: 0 0 0 3px var(--accent), var(--shadow-tile-hover);
+    transform: scale(1.06);
+  }
+
+  .tile-icon {
+    position: relative;
+    width: var(--tile-size);
+    height: var(--tile-size);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: var(--shadow-tile);
+    transition: box-shadow var(--dur-mid) var(--ease-out),
+      transform var(--dur-mid) var(--ease-out);
+  }
+
+  .tile:hover .tile-icon {
+    box-shadow: var(--shadow-tile-hover);
+  }
+
+  .folder-box {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-strong);
+    padding: 7px;
+  }
+
+  .folder-mini-grid {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .mini-cell {
+    border-radius: 5px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .tile-alias {
+    position: absolute;
+    right: -5px;
+    bottom: -5px;
+    padding: 1px 5px;
+    border-radius: 6px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-secondary);
+    font-size: 0.625rem;
+    font-weight: 500;
+    line-height: 1.3;
+    opacity: 0;
+    transition: opacity var(--dur-mid) var(--ease-out);
+  }
+
+  .tile:hover .tile-alias,
+  .tile:focus-visible .tile-alias {
+    opacity: 1;
+  }
+
+  .tile-label {
+    max-width: var(--tile-label-max);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--fg-primary);
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .tile-icon-dashed {
+    background: transparent;
+    border: 1.5px dashed var(--border-strong);
+    color: var(--fg-muted);
+    box-shadow: none;
+  }
+
+  .tile-add:hover .tile-icon-dashed {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: none;
+  }
+
+  .tile-add .tile-label {
+    color: var(--fg-muted);
+  }
+
+  .tile-add:hover .tile-label {
+    color: var(--accent);
+  }
+
+  .kb-sort-banner {
+    margin-top: 18px;
+    padding: 8px 14px;
+    border-radius: var(--r-pill);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-secondary);
+    font-size: 0.78125rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  @media (max-width: 720px) {
+    .tile-grid {
+      grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+      gap: 14px 6px;
+    }
+
+    .tile-label {
+      font-size: 0.78125rem;
+      white-space: normal;
+      word-break: break-word;
+    }
+  }
+</style>

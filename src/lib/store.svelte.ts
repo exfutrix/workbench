@@ -1,0 +1,1102 @@
+import { parseChromeBookmarksHtml } from './bookmarks';
+import { createDefaultState, todayIsoDate } from './defaults';
+import { generateOklchBadge } from './icons/badge';
+import { fetchAndNormalizeIcon } from './icons/pipeline';
+import {
+  ICON_MIGRATION_FLAG,
+  STATE_KEY,
+  cloneState,
+  estimateStorageUsage,
+  getIconCacheCount,
+  getSnapshot,
+  hydrateState,
+  isExtensionEnvironment,
+  isExtensionStorageAvailable,
+  isSafeUrl,
+  listSnapshots,
+  loadState,
+  normalizeUrl,
+  purgeLegacyIconCache,
+  restorePresetBrandIcons,
+  saveDailySnapshot,
+  saveState,
+  syncAppearanceSnapshot,
+} from './storage';
+import {
+  clearWallpaper,
+  loadBakedWallpaperUrl,
+  processAndBakeWallpaper,
+  rebakeWallpaper,
+} from './wallpaper';
+import type {
+  ActiveSyncConflict,
+  Folder,
+  IconMode,
+  IconSize,
+  SearchEngineId,
+  ShortcutItem,
+  ThemeId,
+  ViewLayer,
+  WorkbenchState,
+} from './types';
+
+const MAX_UNDO_STEPS = 20;
+
+export interface ToastMessage {
+  id: number;
+  text: string;
+}
+
+class WorkbenchStore {
+  data = $state<WorkbenchState>(createDefaultState());
+  ready = $state(false);
+  undoCount = $state(0);
+  toast = $state<ToastMessage | null>(null);
+  wallpaperUrl = $state<string | null>(null);
+  iconCacheCount = $state(0);
+  syncConflict = $state<ActiveSyncConflict | null>(null);
+  syncBusy = $state(false);
+  storageEstimate = $state<{
+    usageBytes: number | null;
+    quotaBytes: number | null;
+  }>({ usageBytes: null, quotaBytes: null });
+  snapshots = $state<
+    Array<{ date: string; savedAt: number; shortcutCount: number }>
+  >([]);
+
+  private undoStack: WorkbenchState[] = [];
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private snapshotTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistChain: Promise<void> = Promise.resolve();
+  private storageListenerBound = false;
+
+  async init(): Promise<void> {
+    const loaded = await loadState();
+    await purgeLegacyIconCache();
+
+    // 一次性修复历史版本被域名级缓存误覆盖的预置图标（如 PeakTome / SupportOps-Agent）
+    let migrated = false;
+    try {
+      if (localStorage.getItem(ICON_MIGRATION_FLAG) !== '1') {
+        migrated = restorePresetBrandIcons(loaded);
+        localStorage.setItem(ICON_MIGRATION_FLAG, '1');
+      }
+    } catch {
+      migrated = restorePresetBrandIcons(loaded);
+    }
+
+    this.data = loaded;
+    if (migrated) {
+      this.persist(false);
+    }
+    syncAppearanceSnapshot(loaded.settings);
+    this.ready = true;
+
+    if (loaded.settings.wallpaper.enabled) {
+      this.wallpaperUrl = await loadBakedWallpaperUrl();
+    }
+
+    await saveDailySnapshot(loaded);
+    this.snapshots = await listSnapshots();
+    await this.refreshStorageDiagnostics();
+
+    // 监听来自 Popup / 右键菜单的扩展存储变更，实时同步
+    if (!this.storageListenerBound && isExtensionStorageAvailable() && chrome.storage?.onChanged) {
+      this.storageListenerBound = true;
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== 'local' || !changes[STATE_KEY]?.newValue) return;
+        const incoming = hydrateState(changes[STATE_KEY].newValue);
+        if (incoming.updatedAt > this.data.updatedAt) {
+          this.data = incoming;
+          syncAppearanceSnapshot(incoming.settings);
+        }
+      });
+    }
+  }
+
+  async refreshStorageDiagnostics(): Promise<void> {
+    const [count, est] = await Promise.all([
+      getIconCacheCount(),
+      estimateStorageUsage(),
+    ]);
+    this.iconCacheCount = count;
+    this.storageEstimate = est;
+  }
+
+  private pushUndo(): void {
+    this.undoStack.push(cloneState(this.data));
+    if (this.undoStack.length > MAX_UNDO_STEPS) {
+      this.undoStack.shift();
+    }
+    this.undoCount = this.undoStack.length;
+  }
+
+  private persist(scheduleSnapshot = true): void {
+    this.data.updatedAt = Date.now();
+    const snap = cloneState(this.data);
+    this.persistChain = this.persistChain.then(() => saveState(snap));
+
+    if (scheduleSnapshot) {
+      if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
+      this.snapshotTimer = setTimeout(async () => {
+        await saveDailySnapshot(this.data);
+        this.snapshots = await listSnapshots();
+      }, 600);
+    }
+  }
+
+  showToast(text: string): void {
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toast = { id: Date.now(), text };
+    this.toastTimer = setTimeout(() => {
+      this.toast = null;
+    }, 2200);
+  }
+
+  undo(): boolean {
+    const prev = this.undoStack.pop();
+    if (!prev) {
+      this.showToast('暂无可撤销的操作');
+      return false;
+    }
+    this.undoCount = this.undoStack.length;
+    this.data = prev;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist();
+    this.showToast('已撤销上一步操作');
+    return true;
+  }
+
+  setTheme(theme: ThemeId): void {
+    this.data.settings.theme = theme;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setIconSize(iconSize: IconSize): void {
+    this.data.settings.iconSize = iconSize;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setDefaultEngine(engine: SearchEngineId): void {
+    this.data.settings.defaultEngine = engine;
+    this.persist(false);
+  }
+
+  setActiveView(view: ViewLayer, withTransition = true): void {
+    if (this.data.settings.activeView === view && !this.data.settings.focusMode) {
+      return;
+    }
+    const apply = () => {
+      this.data.settings.activeView = view;
+      if (view === 'workspace') {
+        this.data.settings.focusMode = false;
+      }
+      syncAppearanceSnapshot(this.data.settings);
+      this.persist(false);
+    };
+
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => unknown;
+    };
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (withTransition && !reduced && typeof doc.startViewTransition === 'function') {
+      doc.startViewTransition(apply);
+    } else {
+      apply();
+    }
+  }
+
+  toggleFocusMode(force?: boolean): void {
+    const next = typeof force === 'boolean' ? force : !this.data.settings.focusMode;
+    this.data.settings.focusMode = next;
+    if (next) {
+      this.data.settings.activeView = 'launcher';
+    }
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setActiveGroup(groupId: string): void {
+    this.data.settings.activeGroupId = groupId;
+    this.persist(false);
+  }
+
+  setCloseTabsAfterArchive(value: boolean): void {
+    this.data.settings.closeTabsAfterArchive = value;
+    this.persist(false);
+  }
+
+  archiveTabsToGroup(
+    tabs: Array<{ title: string; url: string }>,
+    groupId: string
+  ): { added: number; skipped: number; addedIds: string[] } {
+    const targetGroup =
+      this.data.groups.find((g) => g.id === groupId) ?? this.data.groups[0];
+    if (!targetGroup || tabs.length === 0) {
+      return { added: 0, skipped: 0, addedIds: [] };
+    }
+
+    const existingUrls = new Set(
+      this.data.shortcuts.map((s) => s.url.replace(/\/+$/, '').toLowerCase())
+    );
+    let maxOrder = this.getMaxTopLevelOrder();
+    let added = 0;
+    let skipped = 0;
+    const addedIds: string[] = [];
+    let undoPushed = false;
+
+    for (const tab of tabs) {
+      const cleanUrl = normalizeUrl(tab.url);
+      if (!cleanUrl) {
+        skipped++;
+        continue;
+      }
+      const key = cleanUrl.replace(/\/+$/, '').toLowerCase();
+      if (existingUrls.has(key)) {
+        skipped++;
+        continue;
+      }
+      if (!undoPushed) {
+        this.pushUndo();
+        undoPushed = true;
+      }
+      existingUrls.add(key);
+
+      const cleanTitle = (tab.title || '').trim() || this.deriveTitleFromUrl(cleanUrl);
+      const badge = generateOklchBadge(cleanUrl, cleanTitle);
+      maxOrder++;
+      const id = `sc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}-${added}`;
+      this.data.shortcuts.push({
+        id,
+        groupId: targetGroup.id,
+        folderId: null,
+        title: cleanTitle.slice(0, 60),
+        url: cleanUrl,
+        altUrl: '',
+        alias: '',
+        isSearchTemplate: false,
+        iconMode: 'badge',
+        badgeColor: badge.badgeColor,
+        badgeText: badge.badgeText,
+        keywords: [],
+        visitTimestamps: [],
+        visitCount: 0,
+        lastVisitedAt: null,
+        order: maxOrder,
+      });
+      addedIds.push(id);
+      added++;
+    }
+
+    if (added > 0) {
+      this.data.settings.lastPopupGroupId = targetGroup.id;
+      this.persist();
+      this.showToast(
+        skipped > 0
+          ? `已归档 ${added} 个标签至「${targetGroup.name}」，跳过 ${skipped} 个重复`
+          : `已归档 ${added} 个标签至「${targetGroup.name}」（Ctrl+Z 可撤销）`
+      );
+    } else if (skipped > 0) {
+      this.showToast(`所选 ${skipped} 个标签已存在，已自动跳过重复`);
+    }
+
+    return { added, skipped, addedIds };
+  }
+
+  async applySyncedState(
+    incoming: WorkbenchState,
+    options?: { saveSnapshotFirst?: boolean }
+  ): Promise<void> {
+    if (options?.saveSnapshotFirst) {
+      await saveDailySnapshot(this.data);
+      this.snapshots = await listSnapshots();
+    }
+    this.pushUndo();
+    const hydrated = hydrateState(incoming);
+    // 保留本机壁纸开关状态，避免云端剥离二进制后错误开启空壁纸
+    hydrated.settings.wallpaper = cloneState(this.data).settings.wallpaper;
+    this.data = hydrated;
+    syncAppearanceSnapshot(hydrated.settings);
+    this.persist(true);
+  }
+
+  toggleServicePanel(): void {
+    this.data.settings.servicePanelCollapsed =
+      !this.data.settings.servicePanelCollapsed;
+    this.persist(false);
+  }
+
+  setDailyFocus(text: string): void {
+    this.data.dailyFocus = text;
+    this.persist(true);
+  }
+
+  updateMilestone(title: string, targetDate: string): void {
+    this.pushUndo();
+    const cleanTitle = title.trim() || '封板';
+    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(targetDate)
+      ? targetDate
+      : this.data.milestone.targetDate;
+    this.data.milestone = {
+      ...this.data.milestone,
+      title: cleanTitle,
+      targetDate: cleanDate,
+    };
+    this.persist();
+    this.showToast('里程碑已更新');
+  }
+
+  updateObsidianSettings(vault: string, dailyPath: string): void {
+    this.data.settings.obsidian = {
+      vault: vault.trim(),
+      dailyPath: dailyPath.trim(),
+    };
+    this.persist(false);
+  }
+
+  addGroup(name: string): string | null {
+    const clean = name.trim();
+    if (!clean) return null;
+    this.pushUndo();
+    const id = `grp-${Date.now().toString(36)}`;
+    const maxOrder = this.data.groups.reduce(
+      (acc, g) => Math.max(acc, g.order),
+      -1
+    );
+    this.data.groups.push({ id, name: clean, order: maxOrder + 1 });
+    this.data.settings.activeGroupId = id;
+    this.persist();
+    this.showToast(`已新建分组「${clean}」`);
+    return id;
+  }
+
+  renameGroup(groupId: string, newName: string): void {
+    const clean = newName.trim();
+    if (!clean) return;
+    const target = this.data.groups.find((g) => g.id === groupId);
+    if (!target || target.name === clean) return;
+    this.pushUndo();
+    target.name = clean;
+    this.persist();
+    this.showToast(`已重命名为「${clean}」`);
+  }
+
+  deleteGroup(groupId: string): void {
+    if (this.data.groups.length <= 1) {
+      this.showToast('至少需要保留一个分组');
+      return;
+    }
+    const target = this.data.groups.find((g) => g.id === groupId);
+    if (!target) return;
+    this.pushUndo();
+    this.data.groups = this.data.groups.filter((g) => g.id !== groupId);
+    const fallbackGroup = this.data.groups[0].id;
+    for (const sc of this.data.shortcuts) {
+      if (sc.groupId === groupId) {
+        sc.groupId = fallbackGroup;
+      }
+    }
+    if (this.data.settings.activeGroupId === groupId) {
+      this.data.settings.activeGroupId = 'all';
+    }
+    this.persist();
+    this.showToast(`已删除分组「${target.name}」`);
+  }
+
+  saveShortcut(
+    input: {
+      id?: string;
+      title: string;
+      url: string;
+      altUrl?: string;
+      groupId: string;
+      alias?: string;
+      isSearchTemplate?: boolean;
+      iconMode?: IconMode;
+      badgeColor?: string;
+      badgeText?: string;
+    }
+  ): { ok: boolean; error?: string } {
+    const normalizedUrl = normalizeUrl(input.url);
+    if (!normalizedUrl) {
+      return { ok: false, error: '请输入有效的网址（支持 https/http/obsidian 等协议）' };
+    }
+    const normalizedAlt = input.altUrl?.trim()
+      ? normalizeUrl(input.altUrl)
+      : '';
+    if (input.altUrl?.trim() && !normalizedAlt) {
+      return { ok: false, error: '备用地址格式无效' };
+    }
+
+    const cleanTitle = input.title.trim() || this.deriveTitleFromUrl(normalizedUrl);
+    const cleanAlias = (input.alias || '').trim().toLowerCase();
+    const isTpl = Boolean(input.isSearchTemplate || normalizedUrl.includes('%s'));
+
+    this.pushUndo();
+
+    if (input.id) {
+      const existing = this.data.shortcuts.find((s) => s.id === input.id);
+      if (existing) {
+        existing.title = cleanTitle;
+        existing.url = normalizedUrl;
+        existing.altUrl = normalizedAlt;
+        existing.groupId = input.groupId;
+        existing.alias = cleanAlias;
+        existing.isSearchTemplate = isTpl;
+        if (input.iconMode) existing.iconMode = input.iconMode;
+        if (input.badgeColor) existing.badgeColor = input.badgeColor;
+        if (input.badgeText) {
+          existing.badgeText = input.badgeText.slice(0, 2).toUpperCase();
+        }
+        this.persist();
+        this.showToast(`已更新「${cleanTitle}」`);
+        return { ok: true };
+      }
+    }
+
+    const maxOrder = this.data.shortcuts.reduce(
+      (acc, s) => Math.max(acc, s.order),
+      -1
+    );
+    const badgeAuto = generateOklchBadge(normalizedUrl, cleanTitle);
+    const newItem: ShortcutItem = {
+      id: `sc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      groupId: input.groupId || this.data.groups[0].id,
+      folderId: null,
+      title: cleanTitle,
+      url: normalizedUrl,
+      altUrl: normalizedAlt,
+      alias: cleanAlias,
+      isSearchTemplate: isTpl,
+      iconMode: input.iconMode || 'badge',
+      badgeColor: input.badgeColor || badgeAuto.badgeColor,
+      badgeText: (input.badgeText || badgeAuto.badgeText)
+        .slice(0, 2)
+        .toUpperCase(),
+      keywords: [],
+      visitTimestamps: [],
+      visitCount: 0,
+      lastVisitedAt: null,
+      order: maxOrder + 1,
+    };
+    this.data.shortcuts.push(newItem);
+    this.persist();
+    this.showToast(`已添加「${cleanTitle}」`);
+
+    // 仅在新增条目且用户显式选择自动/满幅图标模式时异步触发四级归一化管线
+    if (
+      !newItem.builtinIcon &&
+      (input.iconMode === 'auto' || input.iconMode === 'cover')
+    ) {
+      void this.refreshShortcutIcon(newItem.id, true);
+    }
+    return { ok: true };
+  }
+
+  async refreshShortcutIcon(shortcutId: string, silent = false): Promise<void> {
+    const target = this.data.shortcuts.find((s) => s.id === shortcutId);
+    if (!target) return;
+
+    // 保护自带专属矢量图标的条目，严禁静默覆盖
+    if (silent && (target.builtinIcon || target.iconMode === 'builtin')) {
+      return;
+    }
+
+    if (!silent) this.showToast(`正在获取「${target.title}」高清图标...`);
+    const res = await fetchAndNormalizeIcon(
+      target.url,
+      target.title,
+      this.data.settings.theme,
+      target.id
+    );
+    const live = this.data.shortcuts.find((s) => s.id === shortcutId);
+    if (!live) return;
+
+    if (res.iconCacheKey) {
+      live.iconCacheKey = res.iconCacheKey;
+      live.normalizedMode = res.normalizedMode;
+      live.iconNeedsLightPlate = res.iconNeedsLightPlate;
+      live.iconNeedsDarkPlate = res.iconNeedsDarkPlate;
+      if (!silent) {
+        live.iconMode = 'auto';
+        this.showToast(
+          `图标已更新（Tier ${res.sourceTier} · ${
+            res.normalizedMode === 'full-bleed' ? '满幅' : '底托居中'
+          }）`
+        );
+      }
+    } else {
+      live.badgeColor = res.badgeColor;
+      live.badgeText = res.badgeText;
+      if (!silent) {
+        this.showToast('已生成确定性 OKLCH 字母徽章');
+      }
+    }
+    this.persist(false);
+    void this.refreshStorageDiagnostics();
+  }
+
+  // ===== 文件夹与事务型拖拽操作 =====
+
+  mergeIntoFolder(
+    sourceShortcutId: string,
+    targetId: string,
+    targetKind: 'shortcut' | 'folder'
+  ): void {
+    const source = this.data.shortcuts.find((s) => s.id === sourceShortcutId);
+    if (!source) return;
+
+    if (targetKind === 'folder') {
+      const folder = this.data.folders.find((f) => f.id === targetId);
+      if (!folder) return;
+      if (source.folderId === folder.id) return;
+      this.pushUndo();
+      source.folderId = folder.id;
+      source.groupId = folder.groupId;
+      this.persist();
+      this.showToast(`已移入文件夹「${folder.name}」`);
+      return;
+    }
+
+    const target = this.data.shortcuts.find((s) => s.id === targetId);
+    if (!target || target.id === source.id) return;
+
+    this.pushUndo();
+    if (target.folderId) {
+      source.folderId = target.folderId;
+      source.groupId = target.groupId;
+      this.persist();
+      const folder = this.data.folders.find((f) => f.id === target.folderId);
+      this.showToast(`已加入文件夹「${folder?.name || '文件夹'}」`);
+      return;
+    }
+
+    const folderId = `fld-${Date.now().toString(36)}`;
+    const newFolder: Folder = {
+      id: folderId,
+      groupId: target.groupId,
+      name: '新文件夹',
+      order: target.order,
+    };
+    this.data.folders.push(newFolder);
+    target.folderId = folderId;
+    source.folderId = folderId;
+    source.groupId = target.groupId;
+    this.persist();
+    this.showToast('已合并创建文件夹（Ctrl+Z 可撤销）');
+  }
+
+  renameFolder(folderId: string, name: string): void {
+    const clean = name.trim();
+    if (!clean) return;
+    const folder = this.data.folders.find((f) => f.id === folderId);
+    if (!folder || folder.name === clean) return;
+    this.pushUndo();
+    folder.name = clean;
+    this.persist();
+    this.showToast(`文件夹已重命名为「${clean}」`);
+  }
+
+  ejectFromFolder(shortcutId: string): void {
+    const sc = this.data.shortcuts.find((s) => s.id === shortcutId);
+    if (!sc || !sc.folderId) return;
+    const oldFolderId = sc.folderId;
+    this.pushUndo();
+    sc.folderId = null;
+    const maxOrder = this.getMaxTopLevelOrder();
+    sc.order = maxOrder + 1;
+
+    // 若文件夹仅剩 0-1 项，自动解散清理
+    const remaining = this.data.shortcuts.filter((s) => s.folderId === oldFolderId);
+    if (remaining.length <= 1) {
+      for (const rem of remaining) {
+        rem.folderId = null;
+      }
+      this.data.folders = this.data.folders.filter((f) => f.id !== oldFolderId);
+    }
+    this.persist();
+    this.showToast('已移出文件夹');
+  }
+
+  dissolveFolder(folderId: string): void {
+    const folder = this.data.folders.find((f) => f.id === folderId);
+    if (!folder) return;
+    this.pushUndo();
+    for (const sc of this.data.shortcuts) {
+      if (sc.folderId === folderId) {
+        sc.folderId = null;
+      }
+    }
+    this.data.folders = this.data.folders.filter((f) => f.id !== folderId);
+    this.persist();
+    this.showToast(`已解散文件夹「${folder.name}」`);
+  }
+
+  moveEntryToGroup(
+    entryKind: 'shortcut' | 'folder',
+    entryId: string,
+    groupId: string
+  ): void {
+    if (entryKind === 'shortcut') {
+      const sc = this.data.shortcuts.find((s) => s.id === entryId);
+      if (!sc || (sc.groupId === groupId && !sc.folderId)) return;
+      this.pushUndo();
+      sc.groupId = groupId;
+      sc.folderId = null;
+      this.persist();
+      const grp = this.data.groups.find((g) => g.id === groupId);
+      this.showToast(`已移至「${grp?.name || '目标分组'}」`);
+      return;
+    }
+
+    const folder = this.data.folders.find((f) => f.id === entryId);
+    if (!folder || folder.groupId === groupId) return;
+    this.pushUndo();
+    folder.groupId = groupId;
+    for (const sc of this.data.shortcuts) {
+      if (sc.folderId === folder.id) {
+        sc.groupId = groupId;
+      }
+    }
+    this.persist();
+    const grp = this.data.groups.find((g) => g.id === groupId);
+    this.showToast(`文件夹已移至「${grp?.name || '目标分组'}」`);
+  }
+
+  reorderTopLevel(
+    sourceKind: 'shortcut' | 'folder',
+    sourceId: string,
+    targetKind: 'shortcut' | 'folder',
+    targetId: string,
+    edge: 'before' | 'after'
+  ): void {
+    if (sourceKind === targetKind && sourceId === targetId) return;
+
+    type Entry = { kind: 'shortcut' | 'folder'; id: string; order: number };
+    const entries: Entry[] = [
+      ...this.data.shortcuts
+        .filter((s) => !s.folderId)
+        .map((s) => ({ kind: 'shortcut' as const, id: s.id, order: s.order })),
+      ...this.data.folders.map((f) => ({
+        kind: 'folder' as const,
+        id: f.id,
+        order: f.order,
+      })),
+    ].sort((a, b) => a.order - b.order);
+
+    const fromIdx = entries.findIndex(
+      (e) => e.kind === sourceKind && e.id === sourceId
+    );
+    const targetIdx = entries.findIndex(
+      (e) => e.kind === targetKind && e.id === targetId
+    );
+    if (fromIdx === -1 || targetIdx === -1) return;
+
+    this.pushUndo();
+    const [moved] = entries.splice(fromIdx, 1);
+    const newTargetIdx = entries.findIndex(
+      (e) => e.kind === targetKind && e.id === targetId
+    );
+    const insertIdx = edge === 'before' ? newTargetIdx : newTargetIdx + 1;
+    entries.splice(insertIdx, 0, moved);
+
+    entries.forEach((e, idx) => {
+      if (e.kind === 'shortcut') {
+        const s = this.data.shortcuts.find((x) => x.id === e.id);
+        if (s) s.order = idx;
+      } else {
+        const f = this.data.folders.find((x) => x.id === e.id);
+        if (f) f.order = idx;
+      }
+    });
+    this.persist();
+  }
+
+  private getMaxTopLevelOrder(): number {
+    const sMax = this.data.shortcuts.reduce((a, s) => Math.max(a, s.order), -1);
+    const fMax = this.data.folders.reduce((a, f) => Math.max(a, f.order), -1);
+    return Math.max(sMax, fMax);
+  }
+
+  // ===== 预烘焙壁纸控制 =====
+
+  async uploadWallpaper(file: File): Promise<{ ok: boolean; error?: string }> {
+    const { blur, dim } = this.data.settings.wallpaper;
+    const res = await processAndBakeWallpaper(file, blur, dim);
+    if (!res.ok) return res;
+
+    if (this.wallpaperUrl) URL.revokeObjectURL(this.wallpaperUrl);
+    this.wallpaperUrl = await loadBakedWallpaperUrl();
+    this.data.settings.wallpaper.enabled = true;
+    this.data.settings.wallpaper.updatedAt = Date.now();
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+    void this.refreshStorageDiagnostics();
+    this.showToast('壁纸已离线预烘焙并启用');
+    return { ok: true };
+  }
+
+  async updateWallpaperParams(
+    blur: number,
+    dim: number,
+    enabled?: boolean
+  ): Promise<void> {
+    this.data.settings.wallpaper.blur = blur;
+    this.data.settings.wallpaper.dim = dim;
+    if (typeof enabled === 'boolean') {
+      this.data.settings.wallpaper.enabled = enabled;
+    }
+
+    if (this.data.settings.wallpaper.enabled) {
+      const baked = await rebakeWallpaper(blur, dim);
+      if (baked) {
+        if (this.wallpaperUrl) URL.revokeObjectURL(this.wallpaperUrl);
+        this.wallpaperUrl = URL.createObjectURL(baked);
+        this.data.settings.wallpaper.updatedAt = Date.now();
+      }
+    }
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  async removeWallpaper(): Promise<void> {
+    if (this.wallpaperUrl) {
+      URL.revokeObjectURL(this.wallpaperUrl);
+      this.wallpaperUrl = null;
+    }
+    await clearWallpaper();
+    this.data.settings.wallpaper.enabled = false;
+    this.data.settings.wallpaper.updatedAt = null;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+    void this.refreshStorageDiagnostics();
+    this.showToast('已清除自定义壁纸');
+  }
+
+  // ===== Chrome 书签导入（纯前端 DOMParser） =====
+
+  importChromeBookmarks(htmlText: string): {
+    added: number;
+    skipped: number;
+    groupsCreated: number;
+  } {
+    const parsed = parseChromeBookmarksHtml(htmlText);
+    if (parsed.length === 0) {
+      this.showToast('未在书签文件中检测到有效链接');
+      return { added: 0, skipped: 0, groupsCreated: 0 };
+    }
+
+    this.pushUndo();
+    const existingUrls = new Set(
+      this.data.shortcuts.map((s) => s.url.replace(/\/+$/, '').toLowerCase())
+    );
+    const groupByName = new Map(
+      this.data.groups.map((g) => [g.name.toLowerCase(), g.id])
+    );
+
+    let added = 0;
+    let skipped = 0;
+    let groupsCreated = 0;
+    let maxOrder = this.getMaxTopLevelOrder();
+
+    for (const bm of parsed) {
+      const key = bm.url.replace(/\/+$/, '').toLowerCase();
+      if (existingUrls.has(key)) {
+        skipped++;
+        continue;
+      }
+      existingUrls.add(key);
+
+      let targetGroupId = groupByName.get(bm.folderName.toLowerCase());
+      if (!targetGroupId) {
+        targetGroupId = `grp-${Date.now().toString(36)}-${groupsCreated}`;
+        this.data.groups.push({
+          id: targetGroupId,
+          name: bm.folderName.slice(0, 20),
+          order: this.data.groups.length,
+        });
+        groupByName.set(bm.folderName.toLowerCase(), targetGroupId);
+        groupsCreated++;
+      }
+
+      const badge = generateOklchBadge(bm.url, bm.title);
+      maxOrder++;
+      this.data.shortcuts.push({
+        id: `sc-${Date.now().toString(36)}-${added}`,
+        groupId: targetGroupId,
+        folderId: null,
+        title: bm.title,
+        url: bm.url,
+        altUrl: '',
+        alias: '',
+        isSearchTemplate: false,
+        iconMode: 'badge',
+        badgeColor: badge.badgeColor,
+        badgeText: badge.badgeText,
+        keywords: [],
+        visitTimestamps: [],
+        visitCount: 0,
+        lastVisitedAt: null,
+        order: maxOrder,
+      });
+      added++;
+    }
+
+    this.persist();
+    this.showToast(
+      `已导入 ${added} 条书签（新建 ${groupsCreated} 个分组，跳过 ${skipped} 条重复）`
+    );
+    return { added, skipped, groupsCreated };
+  }
+
+  deleteShortcut(id: string): void {
+    const target = this.data.shortcuts.find((s) => s.id === id);
+    if (!target) return;
+    this.pushUndo();
+    this.data.shortcuts = this.data.shortcuts.filter((s) => s.id !== id);
+    this.persist();
+    this.showToast(`已删除「${target.title}」（Ctrl+Z 可撤销）`);
+  }
+
+  moveShortcutToGroup(id: string, groupId: string): void {
+    const target = this.data.shortcuts.find((s) => s.id === id);
+    if (!target || target.groupId === groupId) return;
+    this.pushUndo();
+    target.groupId = groupId;
+    this.persist();
+    const grp = this.data.groups.find((g) => g.id === groupId);
+    this.showToast(`已移至「${grp?.name || '目标分组'}」`);
+  }
+
+  reorderShortcut(sourceId: string, targetId: string): void {
+    if (sourceId === targetId) return;
+    const sorted = [...this.data.shortcuts].sort((a, b) => a.order - b.order);
+    const fromIdx = sorted.findIndex((s) => s.id === sourceId);
+    const toIdx = sorted.findIndex((s) => s.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    this.pushUndo();
+    const [moved] = sorted.splice(fromIdx, 1);
+    sorted.splice(toIdx, 0, moved);
+    sorted.forEach((item, idx) => {
+      item.order = idx;
+    });
+    this.data.shortcuts = sorted;
+    this.persist();
+  }
+
+  recordVisit(shortcutId: string): void {
+    const target = this.data.shortcuts.find((s) => s.id === shortcutId);
+    if (!target) return;
+    const now = Date.now();
+    target.visitTimestamps = [...target.visitTimestamps.slice(-49), now];
+    target.visitCount += 1;
+    target.lastVisitedAt = now;
+    this.persist(false);
+  }
+
+  openUrl(url: string, options?: { newTab?: boolean; shortcutId?: string }): void {
+    if (!isSafeUrl(url)) {
+      this.showToast('已拦截不安全的链接协议');
+      return;
+    }
+    if (options?.shortcutId) {
+      this.recordVisit(options.shortcutId);
+    }
+
+    const isCustomScheme =
+      !url.startsWith('https://') && !url.startsWith('http://');
+    if (isCustomScheme) {
+      window.location.href = url;
+      return;
+    }
+
+    if (options?.newTab) {
+      if (isExtensionEnvironment() && typeof chrome.tabs?.create === 'function') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    } else {
+      window.location.href = url;
+    }
+  }
+
+  openGroupLinks(groupId: string): void {
+    const list = this.data.shortcuts.filter(
+      (s) => groupId === 'all' || s.groupId === groupId
+    );
+    let opened = 0;
+    for (const item of list) {
+      if (isSafeUrl(item.url)) {
+        window.open(item.url, '_blank', 'noopener,noreferrer');
+        this.recordVisit(item.id);
+        opened++;
+      }
+    }
+    this.showToast(`已尝试打开 ${opened} 个链接`);
+  }
+
+  addTodo(text: string): void {
+    const clean = text.trim();
+    if (!clean) return;
+    this.data.todos.unshift({
+      id: `td-${Date.now().toString(36)}`,
+      text: clean,
+      done: false,
+      createdAt: Date.now(),
+    });
+    this.persist();
+  }
+
+  toggleTodo(id: string): void {
+    const target = this.data.todos.find((t) => t.id === id);
+    if (!target) return;
+    target.done = !target.done;
+    this.persist();
+  }
+
+  deleteTodo(id: string): void {
+    const target = this.data.todos.find((t) => t.id === id);
+    if (!target) return;
+    this.pushUndo();
+    this.data.todos = this.data.todos.filter((t) => t.id !== id);
+    this.persist();
+    this.showToast('已删除待办（Ctrl+Z 可撤销）');
+  }
+
+  sendTodosToObsidian(): void {
+    const active = this.data.todos.filter((t) => t.text.trim().length > 0);
+    if (active.length === 0) {
+      this.showToast('暂无待办可发送至 Obsidian');
+      return;
+    }
+    const header = `\n\n## Workbench 今日重点 (${todayIsoDate()})\n`;
+    const lines = active
+      .map((t) => `- [${t.done ? 'x' : ' '}] ${t.text}`)
+      .join('\n');
+    const payload = `${header}${lines}`;
+
+    const params = new URLSearchParams();
+    const { vault, dailyPath } = this.data.settings.obsidian;
+    if (vault) params.set('vault', vault);
+    if (dailyPath) {
+      params.set('filepath', dailyPath);
+    } else {
+      params.set('daily', 'true');
+    }
+    params.set('mode', 'append');
+    params.set('data', payload);
+
+    const uri = `obsidian://advanced-uri?${params.toString()}`;
+    window.location.href = uri;
+    this.showToast('已唤起 Obsidian Advanced URI');
+  }
+
+  addSnippet(label: string, command: string, kind: 'cli' | 'prompt' = 'cli'): void {
+    const cleanCmd = command.trim();
+    if (!cleanCmd) return;
+    const cleanLabel = label.trim() || (kind === 'prompt' ? 'Prompt' : '命令');
+    this.data.snippets.push({
+      id: `sn-${Date.now().toString(36)}`,
+      label: cleanLabel,
+      command: cleanCmd,
+      kind,
+    });
+    this.persist();
+    this.showToast(`已保存片段「${cleanLabel}」`);
+  }
+
+  deleteSnippet(id: string): void {
+    const target = this.data.snippets.find((s) => s.id === id);
+    if (!target) return;
+    this.pushUndo();
+    this.data.snippets = this.data.snippets.filter((s) => s.id !== id);
+    this.persist();
+    this.showToast('已删除片段（Ctrl+Z 可撤销）');
+  }
+
+  async copyText(text: string, toastLabel = '已复制到剪贴板'): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast(toastLabel);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      this.showToast(toastLabel);
+    }
+  }
+
+  exportJson(): void {
+    const blob = new Blob([JSON.stringify(this.data, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `workbench-backup-${todayIsoDate()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.showToast('已导出 JSON 备份');
+  }
+
+  importJson(rawText: string): { ok: boolean; error?: string } {
+    try {
+      const parsed = JSON.parse(rawText);
+      const next = hydrateState(parsed);
+      this.pushUndo();
+      this.data = next;
+      syncAppearanceSnapshot(next.settings);
+      this.persist();
+      this.showToast('已成功导入备份数据');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'JSON 文件格式无效' };
+    }
+  }
+
+  async restoreSnapshot(date: string): Promise<void> {
+    const snap = await getSnapshot(date);
+    if (!snap) {
+      this.showToast('未找到对应日期的快照');
+      return;
+    }
+    this.pushUndo();
+    this.data = snap;
+    syncAppearanceSnapshot(snap.settings);
+    this.persist(false);
+    this.showToast(`已恢复 ${date} 快照`);
+  }
+
+  resetDefaults(): void {
+    this.pushUndo();
+    const fresh = createDefaultState();
+    fresh.settings.theme = this.data.settings.theme;
+    this.data = fresh;
+    syncAppearanceSnapshot(fresh.settings);
+    this.persist();
+    this.showToast('已恢复初始预置数据（Ctrl+Z 可撤销）');
+  }
+
+  private deriveTitleFromUrl(url: string): string {
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'obsidian:') return 'Obsidian';
+      return u.hostname.replace(/^www\./, '');
+    } catch {
+      return '新链接';
+    }
+  }
+}
+
+export const store = new WorkbenchStore();

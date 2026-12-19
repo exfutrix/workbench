@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-19T04:30:00+08:00",
+  "title": "Design System: Workbench · Calm Centered Launcher",
+  "extensions": {
+    "colorMeta": {
+      "paper-canvas": { "role": "neutral", "displayName": "Soft Light Paper", "canonical": "#f5f3ee", "tonalRamp": ["#262522", "#45433d", "#6a665d", "#918c81", "#b7b2a6", "#d8d4ca", "#ebe7de", "#f5f3ee"] },
+      "paper-tile": { "role": "neutral", "displayName": "Paper Tile White", "canonical": "#ffffff", "tonalRamp": ["#262626", "#454545", "#696969", "#8f8f8f", "#b5b5b5", "#d6d6d6", "#efefef", "#ffffff"] },
+      "paper-surface": { "role": "neutral", "displayName": "Warm Stone Surface", "canonical": "#ebe7de", "tonalRamp": ["#24231f", "#413f38", "#656157", "#8c8679", "#b2ac9f", "#d2ccc0", "#e2ddd3", "#ebe7de"] },
+      "paper-ink": { "role": "neutral", "displayName": "Charcoal Ink", "canonical": "#1c1b18", "tonalRamp": ["#12110f", "#1c1b18", "#34322d", "#524f47", "#767268", "#9e9a90", "#cbc7be", "#f2f0ec"] },
+      "paper-muted": { "role": "neutral", "displayName": "Warm Slate Muted", "canonical": "#5b574f", "tonalRamp": ["#1f1e1b", "#35332e", "#4b4841", "#5b574f", "#7c776c", "#9f9a8f", "#c8c3ba", "#eceae4"] },
+      "paper-accent": { "role": "primary", "displayName": "Deep Pine Ink", "canonical": "#2d5a4c", "tonalRamp": ["#11251f", "#1c3b31", "#264d41", "#2d5a4c", "#427867", "#679c8b", "#9ec4b7", "#d9ebe5"] },
+      "apple-canvas": { "role": "neutral", "displayName": "Apple Cool White", "canonical": "#f4f5f7", "tonalRamp": ["#202328", "#3c414a", "#5f6673", "#858d9c", "#adb4c1", "#d0d5de", "#e7eaef", "#f4f5f7"] },
+      "apple-ink": { "role": "neutral", "displayName": "Studio Charcoal", "canonical": "#181a1f", "tonalRamp": ["#101114", "#181a1f", "#2f333d", "#4d5361", "#717887", "#9ba1ae", "#c9cdd6", "#f0f2f5"] },
+      "apple-accent": { "role": "primary", "displayName": "Studio Cobalt", "canonical": "#1f5aa6", "tonalRamp": ["#0d2545", "#14396b", "#1a4a8a", "#1f5aa6", "#3774c4", "#6498db", "#9fc0eb", "#dce9f9"] },
+      "dark-canvas": { "role": "neutral", "displayName": "Midnight Charcoal", "canonical": "#141518", "tonalRamp": ["#0b0c0e", "#141518", "#22242a", "#383b45", "#575c6a", "#808696", "#b2b7c4", "#e8eaef"] },
+      "dark-tile": { "role": "neutral", "displayName": "Midnight Tile", "canonical": "#1e2026", "tonalRamp": ["#111216", "#1e2026", "#2e313a", "#464b58", "#676d7e", "#8f95a6", "#bec3cf", "#eceef2"] },
+      "dark-ink": { "role": "neutral", "displayName": "Soft Mist Ink", "canonical": "#eceef2", "tonalRamp": ["#20232a", "#3b404c", "#5d6475", "#838b9d", "#aab1c0", "#cdd2dc", "#dfe3ea", "#eceef2"] },
+      "dark-muted": { "role": "neutral", "displayName": "Cool Ash Muted", "canonical": "#9ca2b0", "tonalRamp": ["#1f2228", "#383d47", "#575e6d", "#788091", "#9ca2b0", "#b6bbc6", "#d4d8df", "#eff1f4"] },
+      "dark-accent": { "role": "primary", "displayName": "Muted Sage Mist", "canonical": "#72a898", "tonalRamp": ["#182b25", "#27473d", "#396658", "#518776", "#72a898", "#94bfb2", "#bcd8cf", "#e3f1ec"] },
+      "mist-ink": { "role": "neutral", "displayName": "Morning Slate Ink", "canonical": "#1a232b", "tonalRamp": ["#10161b", "#1a232b", "#303e4b", "#4b5f70", "#6f8598", "#99abb9", "#c8d3dc", "#eef2f5"] }
+    },
+    "typographyMeta": {
+      "display-clock": { "displayName": "Display Clock", "purpose": "Centered hero clock toggle in light-weight tabular Manrope." },
+      "modal-heading": { "displayName": "Modal Heading", "purpose": "Settings drawer, popover card, and modal headings." },
+      "search-input": { "displayName": "Search Input", "purpose": "Multi-engine fusion search bar input text." },
+      "body": { "displayName": "Body", "purpose": "Greeting, milestone pill, todos, and settings labels." },
+      "tile-label": { "displayName": "Tile Label", "purpose": "Short app titles below each rounded-square icon tile." },
+      "mono-code": { "displayName": "Mono Code", "purpose": "Shortcodes, keyboard badges, counters, and CLI snippets." }
+    },
+    "shadows": [
+      { "name": "tile-rest", "value": "0 1px 2px rgba(28, 27, 24, 0.04), 0 4px 12px -4px rgba(28, 27, 24, 0.06)", "purpose": "Whisper-soft elevation for 60px app icon tiles." },
+      { "name": "popover-float", "value": "0 12px 32px -8px rgba(28, 27, 24, 0.14), 0 2px 6px rgba(28, 27, 24, 0.05)", "purpose": "Floating corner popovers, right-click menus, and modals." }
+    ],
+    "motion": [
+      { "name": "ease-out", "value": "cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "Smooth 160ms-200ms hover lift, focus mode transition, and drawer slide." }
+    ],
+    "breakpoints": [
+      { "name": "tablet", "value": "768px" },
+      { "name": "mobile", "value": "520px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "App Icon Tile",
+      "kind": "card",
+      "refersTo": "app-tile",
+      "description": "60x60 rounded-square app icon tile with centered label and subtle hover lift.",
+      "html": "<a href=\"#\" class=\"ds-tile-wrap\"><span class=\"ds-tile-box\" style=\"background:#2d5a4c;color:#ffffff\">PT</span><span class=\"ds-tile-name\">PeakTome</span></a>",
+      "css": ".ds-tile-wrap{display:inline-flex;flex-direction:column;align-items:center;gap:8px;width:96px;padding:8px 6px;border-radius:16px;text-decoration:none;color:#1c1b18;font-family:'Manrope','PingFang SC','Microsoft YaHei',sans-serif;transition:transform 180ms cubic-bezier(.22,1,.36,1)}.ds-tile-wrap:hover{transform:translateY(-3px)}.ds-tile-box{width:60px;height:60px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:18px;box-shadow:0 1px 2px rgba(28,27,24,.04),0 4px 12px -4px rgba(28,27,24,.08)}.ds-tile-name{font-size:13px;font-weight:500;color:#1c1b18}"
+    },
+    {
+      "name": "Multi-Engine Search Bar",
+      "kind": "input",
+      "refersTo": "search-shell",
+      "description": "Centered capsule search bar with clickable engine selector and key hints.",
+      "html": "<div class=\"ds-search\"><button type=\"button\" class=\"ds-eng\">Google</button><input class=\"ds-in\" type=\"text\" placeholder=\"搜索快捷方式或使用 Google 搜索...\"/><span class=\"ds-kbd\">Ctrl K</span></div>",
+      "css": ".ds-search{display:flex;align-items:center;gap:10px;height:50px;padding:6px 14px 6px 8px;border-radius:999px;background:#ffffff;border:1px solid rgba(28,27,24,.09);box-shadow:0 2px 10px -4px rgba(28,27,24,.06);font-family:'Manrope','PingFang SC','Microsoft YaHei',sans-serif}.ds-eng{height:36px;padding:0 12px;border:none;border-radius:999px;background:#ebe7de;color:#1c1b18;font-size:13px;font-weight:500;cursor:pointer}.ds-in{flex:1;min-width:0;border:none;outline:none;background:transparent;font-size:15px;color:#1c1b18}.ds-in::placeholder{color:#5b574f}.ds-kbd{font-family:'JetBrains Mono',monospace;font-size:12px;color:#5b574f;padding:2px 7px;border-radius:6px;background:#f5f3ee;border:1px solid rgba(28,27,24,.08)}"
+    },
+    {
+      "name": "Group Capsule Bar",
+      "kind": "nav",
+      "refersTo": "group-pill",
+      "description": "Light pill navigation for filtering icon wall groups.",
+      "html": "<div class=\"ds-groups\"><button type=\"button\" class=\"ds-pill ds-active\">全部</button><button type=\"button\" class=\"ds-pill\">AI 协作</button><button type=\"button\" class=\"ds-pill\">开发与项目</button></div>",
+      "css": ".ds-groups{display:flex;gap:8px;font-family:'Manrope','PingFang SC','Microsoft YaHei',sans-serif}.ds-pill{padding:6px 14px;border-radius:999px;border:1px solid transparent;background:transparent;color:#5b574f;font-size:13px;font-weight:500;cursor:pointer}.ds-pill:hover{background:#ebe7de;color:#1c1b18}.ds-pill.ds-active{background:#1c1b18;color:#f5f3ee}"
+    },
+    {
+      "name": "Corner Utility Pill",
+      "kind": "button",
+      "refersTo": "corner-pill",
+      "description": "Low-profile bottom-left pill button triggering Focus Todos or CLI Snippets.",
+      "html": "<button type=\"button\" class=\"ds-corner\">今日重点 <span class=\"ds-cnt\">1/3</span></button>",
+      "css": ".ds-corner{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;border:1px solid rgba(28,27,24,.09);background:rgba(255,255,255,.86);color:#5b574f;font-family:'Manrope','PingFang SC','Microsoft YaHei',sans-serif;font-size:13px;font-weight:500;cursor:pointer}.ds-corner:hover{color:#1c1b18;background:#ffffff}.ds-cnt{font-family:'JetBrains Mono',monospace;font-size:12px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Serene Desk Canvas",
+    "overview": "Workbench combines the unhurried centered breathing room of Bonjourr, the instant spatial scanability of iTab and Infinity's rounded-square app icon wall, and the quiet corner utility architecture of Momentum. Everything the user does daily—launching tools, focusing on a single task, rearranging icons, curating groups, copying CLI snippets, and tuning the canvas—happens visually in place without touching code or JSON files.\n\nFour curated noise-free themes (Soft Light Paper #f5f3ee, Apple Minimal Cool White #f4f5f7, Midnight Charcoal #141518, and Soft Morning Mist Gradient) keep contrast disciplined and glare-free, while an optional custom wallpaper mode lets the user layer a compressed local image with tunable blur and dim scrims on demand.",
+    "keyCharacteristics": [
+      "Centered hero composition (large light-weight tabular clock, date/greeting/milestone row, multi-engine fusion search bar) with a one-click clock toggle into Minimal Focus Mode.",
+      "Crisp 60px x 60px (standard) or 52px x 52px (compact) rounded-square app tiles (16px / 14px radius) arranged in a 6-8 column desktop grid with trailing dashed + 添加 tile, HTML5 drag-and-drop sorting, and contextual right-click menus.",
+      "Four-corner quiet architecture: bottom-left floating triggers for Today's Focus (今日重点) and CLI Snippets (常用命令), bottom-right slide-over Settings Drawer.",
+      "Zero Inter font, zero neon purple/blue glow, zero inline HTML scripts (full Chrome MV3 CSP compliance)."
+    ],
+    "rules": [
+      { "name": "The Zero-Neon Restraint Rule", "body": "All four themes avoid saturated purple/blue glow shadows and garish highlights; focus and active states rely on crisp borders, mineral accents, and subtle elevation shifts.", "section": "colors" },
+      { "name": "The Adaptive Wallpaper Readability Rule", "body": "When a custom wallpaper is active, automatically apply the user-tuned dim scrim and frosted high-contrast surfaces so clock numerals, tile labels, and corner pills remain effortless to read.", "section": "colors" }
+    ],
+    "dos": [
+      "Do keep every user workflow (shortcut CRUD, drag sorting, group management, milestone edit, todo/snippet CRUD, theming, backup) 100% doable inside the page UI.",
+      "Do render all user-provided strings via textContent and validate URL schemes before navigation.",
+      "Do suspend global / search focus whenever any modal, drawer, or editable form field is active.",
+      "Do keep external script loading (theme-init.js, app.js) with zero inline HTML scripts or event attributes for Chrome MV3 compatibility."
+    ],
+    "donts": [
+      "Don't use Inter or introduce neon purple/blue glow shadows.",
+      "Don't include example.com or any dead placeholder links in default seed data.",
+      "Don't allow horizontal scrollbars inside the Today's Focus popover or let right-click context menus clip past viewport edges.",
+      "Don't force wallpaper backgrounds on by default; keep clean noise-free surfaces as the initial experience."
+    ]
+  }
+}
