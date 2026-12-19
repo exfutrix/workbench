@@ -609,7 +609,7 @@
   .launcher {
     width: 100%;
     max-width: 1020px;
-    margin-top: 30px;
+    margin-top: 22px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -620,7 +620,7 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 4px;
     margin-bottom: 24px;
   }
 
@@ -641,13 +641,15 @@
   }
 
   .group-pill:hover {
-    background: var(--bg-subtle);
+    background: var(--list-row-hover);
     color: var(--fg-primary);
   }
 
   .group-pill.active {
     background: var(--bg-active-pill);
     color: var(--fg-active-pill);
+    border-color: var(--card-border);
+    box-shadow: var(--shadow-pill);
   }
 
   .group-pill.is-drop-group {
@@ -659,12 +661,14 @@
   .group-add {
     width: 30px;
     padding: 0;
-    border-color: var(--border-hairline);
+    border-color: transparent;
     color: var(--fg-muted);
+    opacity: 0.72;
   }
 
   .group-add:hover {
-    border-color: var(--border-strong);
+    opacity: 1;
+    background: var(--bg-subtle);
     color: var(--fg-primary);
   }
 

@@ -1,3 +1,4 @@
+import { matchExclusiveBrandSpec } from '../defaults';
 import {
   getCachedIcon,
   getExtensionFaviconUrl,
@@ -125,6 +126,17 @@ export async function fetchAndNormalizeIcon(
   theme: ThemeId,
   itemId?: string
 ): Promise<PipelineIconResult> {
+  const exclusive = matchExclusiveBrandSpec({ id: itemId, title, url: rawUrl });
+  if (exclusive) {
+    return {
+      iconNeedsLightPlate: false,
+      iconNeedsDarkPlate: false,
+      badgeColor: exclusive.badgeColor,
+      badgeText: exclusive.badgeText,
+      sourceTier: 4,
+    };
+  }
+
   const fallback = generateOklchBadge(rawUrl, title);
   const host = extractHostname(rawUrl);
   const cacheKey = makeCacheKey(rawUrl, itemId);

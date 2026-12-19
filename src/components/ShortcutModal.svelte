@@ -302,13 +302,32 @@
   }
 
   .more-panel {
-    margin-top: 10px;
-    padding: 14px;
+    margin-top: 8px;
+    padding: 12px;
     border-radius: 12px;
     background: var(--bg-canvas);
     border: 1px solid var(--border-hairline);
     overflow-x: hidden;
     box-sizing: border-box;
+  }
+
+  .modal-scroll .field {
+    margin-bottom: 10px;
+  }
+
+  .more-panel .field {
+    margin-bottom: 9px;
+    gap: 5px;
+  }
+
+  .more-panel .field-input,
+  .more-panel .field-select {
+    height: 34px;
+    font-size: 0.84375rem;
+  }
+
+  .more-panel .refresh-icon-btn {
+    height: 34px;
   }
 
   .field-row {

@@ -27,7 +27,7 @@
   let alias = $state('');
   let useTemplate = $state(false);
   let detectedTemplate = $state<DetectedSearchTemplate | null>(null);
-  let theme = $state<ThemeId>('paper');
+  let theme = $state<ThemeId>('atmosphere');
   let previewFavicon = $state<string | null>(null);
   let badgeColor = $state('#2d5a4c');
   let badgeText = $state('WB');

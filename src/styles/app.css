@@ -27,6 +27,75 @@ body {
   line-height: 1.5;
 }
 
+/* 晴空幻光双态氛围光画布（零断层多层径向柔光，平滑情绪过渡） */
+:root[data-theme='atmosphere']:not([data-wallpaper='on']) body::before,
+:root[data-theme='atmosphere']:not([data-wallpaper='on']) body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition: opacity 420ms var(--ease-out);
+}
+
+/* Layer 1 启动页：冰川浅蓝径向光晕从底部与中下部柔和漫出 */
+:root[data-theme='atmosphere']:not([data-wallpaper='on']) body::before {
+  background:
+    radial-gradient(
+      92% 68% at 50% 106%,
+      rgba(147, 197, 253, 0.42) 0%,
+      rgba(186, 224, 255, 0.28) 38%,
+      rgba(224, 240, 255, 0.12) 66%,
+      rgba(248, 251, 255, 0) 100%
+    ),
+    radial-gradient(
+      54% 48% at 14% 88%,
+      rgba(165, 216, 255, 0.30) 0%,
+      rgba(205, 232, 255, 0.10) 55%,
+      transparent 100%
+    ),
+    radial-gradient(
+      52% 46% at 88% 82%,
+      rgba(174, 208, 255, 0.26) 0%,
+      rgba(216, 232, 255, 0.08) 58%,
+      transparent 100%
+    );
+  opacity: 1;
+}
+
+/* Layer 2 工作台：淡熏衣草紫 / 浅靛蓝径向光晕 */
+:root[data-theme='atmosphere']:not([data-wallpaper='on']) body::after {
+  background:
+    radial-gradient(
+      90% 68% at 50% 104%,
+      rgba(192, 176, 255, 0.38) 0%,
+      rgba(212, 202, 255, 0.24) 40%,
+      rgba(232, 228, 255, 0.10) 68%,
+      rgba(250, 249, 255, 0) 100%
+    ),
+    radial-gradient(
+      55% 48% at 16% 84%,
+      rgba(176, 188, 255, 0.28) 0%,
+      rgba(214, 218, 255, 0.10) 56%,
+      transparent 100%
+    ),
+    radial-gradient(
+      52% 46% at 86% 78%,
+      rgba(214, 188, 255, 0.26) 0%,
+      rgba(234, 220, 255, 0.08) 58%,
+      transparent 100%
+    );
+  opacity: 0;
+}
+
+:root[data-theme='atmosphere'][data-view='workspace']:not([data-wallpaper='on']) body::before {
+  opacity: 0;
+}
+
+:root[data-theme='atmosphere'][data-view='workspace']:not([data-wallpaper='on']) body::after {
+  opacity: 1;
+}
+
 ::selection {
   background: var(--selection-bg);
   color: var(--fg-primary);
@@ -140,7 +209,7 @@ textarea {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  padding-top: clamp(28px, 7vh, 76px);
+  padding-top: clamp(24px, 6.5vh, 72px);
 }
 
 .wb-main.is-focus {
@@ -150,7 +219,7 @@ textarea {
 }
 
 .wb-main.is-workspace {
-  padding-top: 22px;
+  padding-top: 6px;
 }
 
 /* Toast（反色克制提示，<= 240ms） */

@@ -36,6 +36,46 @@ export const PRESET_BRAND_BY_URL: Record<string, PresetBrandSpec> = {
   'https://www.bilibili.com': PRESET_BRAND_BY_ID['sc-bilibili'],
 };
 
+/**
+ * 强匹配专属仓库图标（PeakTome / SupportOps-Agent），
+ * 防止同属 github.com 域名或历史旧数据被通用 GitHub Octocat 覆盖
+ */
+export function matchExclusiveBrandSpec(item: {
+  id?: string;
+  title?: string;
+  url?: string;
+}): PresetBrandSpec | null {
+  const id = (item.id || '').toLowerCase();
+  const title = (item.title || '').toLowerCase();
+  const url = (item.url || '').toLowerCase();
+
+  if (id === 'sc-peaktome' || title.includes('peaktome') || url.includes('/peaktome')) {
+    return PRESET_BRAND_BY_ID['sc-peaktome'];
+  }
+  if (
+    id === 'sc-supportops' ||
+    title.includes('supportops') ||
+    url.includes('/supportops')
+  ) {
+    return PRESET_BRAND_BY_ID['sc-supportops'];
+  }
+  return null;
+}
+
+export function matchPresetBrandSpec(item: {
+  id?: string;
+  title?: string;
+  url?: string;
+}): PresetBrandSpec | null {
+  const exclusive = matchExclusiveBrandSpec(item);
+  if (exclusive) return exclusive;
+  if (item.id && PRESET_BRAND_BY_ID[item.id]) {
+    return PRESET_BRAND_BY_ID[item.id];
+  }
+  const normUrl = (item.url || '').replace(/\/+$/, '').toLowerCase();
+  return PRESET_BRAND_BY_URL[normUrl] ?? null;
+}
+
 export const SEARCH_ENGINES: SearchEngineDef[] = [
   {
     id: 'google',
@@ -76,6 +116,14 @@ export const THEME_META: Array<{
   swatchInk: string;
 }> = [
   {
+    id: 'atmosphere',
+    name: '晴空幻光',
+    subtitle: '纯白悬浮 · 冰川蓝与淡紫氛围光',
+    swatchCanvas: 'linear-gradient(135deg, #f8fbff 0%, #dcecff 55%, #e7e1ff 100%)',
+    swatchAccent: '#2b67d8',
+    swatchInk: '#14181f',
+  },
+  {
     id: 'paper',
     name: '宣纸书房',
     subtitle: '温润暖宣纸 · 朱砂印章点缀',
@@ -98,14 +146,6 @@ export const THEME_META: Array<{
     swatchCanvas: '#f4f5f7',
     swatchAccent: '#1f5aa6',
     swatchInk: '#181a1f',
-  },
-  {
-    id: 'mist',
-    name: '柔和晨雾',
-    subtitle: '低饱和晨光渐变 · 矿物青绿',
-    swatchCanvas: '#e7eef2',
-    swatchAccent: '#2b6f6a',
-    swatchInk: '#1a252d',
   },
 ];
 
@@ -377,7 +417,7 @@ export function createDefaultState(): WorkbenchState {
       },
     ],
     settings: {
-      theme: 'paper',
+      theme: 'atmosphere',
       iconSize: 'standard',
       activeView: 'launcher',
       focusMode: false,

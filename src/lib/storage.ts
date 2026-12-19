@@ -1,8 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import {
-  PRESET_BRAND_BY_ID,
-  PRESET_BRAND_BY_URL,
   createDefaultState,
+  matchExclusiveBrandSpec,
+  matchPresetBrandSpec,
   todayIsoDate,
 } from './defaults';
 import type {
@@ -19,14 +19,14 @@ export const STATE_KEY = 'workbench_state_v3';
 export const SYNC_CREDS_KEY = 'workbench_sync_creds_v1';
 export const SYNC_IDLE_FLAG_KEY = 'workbench_sync_idle_flag';
 export const ICON_CACHE_PREFIX = 'icon:v2:';
-export const ICON_MIGRATION_FLAG = 'workbench_icon_fix_v2';
+export const ICON_MIGRATION_FLAG = 'workbench_icon_fix_v3';
 const APPEARANCE_KEY = 'workbench_appearance_v3';
 const LEGACY_STATE_KEY = 'workbench_v2_state';
 const DB_NAME = 'workbench-db';
 const DB_VERSION = 3;
 const MAX_SNAPSHOTS = 90;
 
-const VALID_THEMES = new Set<ThemeId>(['paper', 'dark', 'apple', 'mist']);
+const VALID_THEMES = new Set<ThemeId>(['atmosphere', 'paper', 'dark', 'apple']);
 const SAFE_PROTOCOLS = new Set([
   'https:',
   'http:',
@@ -141,12 +141,15 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
   try {
     const theme: ThemeId = VALID_THEMES.has(settings.theme)
       ? settings.theme
-      : 'paper';
+      : 'atmosphere';
     const iconSize: IconSize =
       settings.iconSize === 'compact' ? 'compact' : 'standard';
+    const activeView =
+      settings.activeView === 'workspace' ? 'workspace' : 'launcher';
     const snapshot = {
       theme,
       iconSize,
+      activeView,
       focusMode: Boolean(settings.focusMode),
       wallpaperEnabled: Boolean(settings.wallpaper?.enabled),
     };
@@ -155,6 +158,7 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
     const root = document.documentElement;
     root.setAttribute('data-theme', theme);
     root.setAttribute('data-icon-size', iconSize);
+    root.setAttribute('data-view', activeView);
     if (snapshot.focusMode) {
       root.setAttribute('data-focus-mode', 'on');
     } else {
@@ -166,10 +170,10 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
       root.removeAttribute('data-wallpaper');
     }
     const bgMap: Record<ThemeId, string> = {
+      atmosphere: '#f8fbff',
       paper: '#f5f2ea',
       dark: '#0e1014',
       apple: '#f4f5f7',
-      mist: '#e7eef2',
     };
     root.style.backgroundColor = bgMap[theme];
     root.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
@@ -205,61 +209,71 @@ function hydrateState(raw: unknown): WorkbenchState {
     Array.isArray(src.shortcuts) && src.shortcuts.length > 0
       ? src.shortcuts
           .filter((s) => s && typeof s.url === 'string' && isSafeUrl(s.url))
-          .map((s, idx) => ({
-            id: String(s.id || `sc-${idx}-${Date.now()}`),
-            groupId:
-              s.groupId && defaultGroupIds.has(s.groupId)
-                ? s.groupId
-                : groups[0].id,
-            folderId: s.folderId ?? null,
-            title: String(s.title || s.url || '未命名'),
-            url: String(s.url),
-            altUrl: typeof s.altUrl === 'string' ? s.altUrl : '',
-            alias: String(s.alias ?? s.key ?? '').trim().toLowerCase(),
-            isSearchTemplate: Boolean(
-              s.isSearchTemplate || (s.url && s.url.includes('%s'))
-            ),
-            iconMode:
-              s.iconMode === 'builtin' ||
-              s.iconMode === 'auto' ||
-              s.iconMode === 'cover' ||
-              s.iconMode === 'badge'
-                ? s.iconMode
-                : 'badge',
-            builtinIcon: s.builtinIcon,
-            // 自动剥离旧版 v1 图标缓存键，确保不会指向已失效脏缓存
-            iconCacheKey:
+          .map((s, idx) => {
+            const title = String(s.title || s.url || '未命名');
+            const url = String(s.url);
+            const id = String(s.id || `sc-${idx}-${Date.now()}`);
+            const exclusive = matchExclusiveBrandSpec({ id, title, url });
+            const hasValidV2Cache =
+              !exclusive &&
               typeof s.iconCacheKey === 'string' &&
-              s.iconCacheKey.startsWith(ICON_CACHE_PREFIX)
-                ? s.iconCacheKey
-                : undefined,
-            normalizedMode:
-              typeof s.iconCacheKey === 'string' &&
-              s.iconCacheKey.startsWith(ICON_CACHE_PREFIX) &&
-              (s.normalizedMode === 'full-bleed' || s.normalizedMode === 'framed')
-                ? s.normalizedMode
-                : undefined,
-            iconNeedsLightPlate: Boolean(s.iconNeedsLightPlate),
-            iconNeedsDarkPlate: Boolean(s.iconNeedsDarkPlate),
-            badgeColor:
-              typeof s.badgeColor === 'string' && s.badgeColor
-                ? s.badgeColor
-                : '#2d5a4c',
-            badgeText: String(s.badgeText || s.title?.slice(0, 2) || 'WB')
-              .slice(0, 2)
-              .toUpperCase(),
-            keywords: Array.isArray(s.keywords)
-              ? s.keywords.map((k) => String(k))
-              : [],
-            visitTimestamps: Array.isArray(s.visitTimestamps)
-              ? s.visitTimestamps.filter((t) => typeof t === 'number').slice(-50)
-              : [],
-            visitCount:
-              typeof s.visitCount === 'number' ? s.visitCount : 0,
-            lastVisitedAt:
-              typeof s.lastVisitedAt === 'number' ? s.lastVisitedAt : null,
-            order: typeof s.order === 'number' ? s.order : idx,
-          }))
+              s.iconCacheKey.startsWith(ICON_CACHE_PREFIX);
+
+            return {
+              id,
+              groupId:
+                s.groupId && defaultGroupIds.has(s.groupId)
+                  ? s.groupId
+                  : groups[0].id,
+              folderId: s.folderId ?? null,
+              title,
+              url,
+              altUrl: typeof s.altUrl === 'string' ? s.altUrl : '',
+              alias: String(s.alias ?? s.key ?? '').trim().toLowerCase(),
+              isSearchTemplate: Boolean(
+                s.isSearchTemplate || (s.url && s.url.includes('%s'))
+              ),
+              iconMode: exclusive
+                ? 'builtin'
+                : s.iconMode === 'builtin' ||
+                    s.iconMode === 'auto' ||
+                    s.iconMode === 'cover' ||
+                    s.iconMode === 'badge'
+                  ? s.iconMode
+                  : 'badge',
+              builtinIcon: exclusive ? exclusive.builtinIcon : s.builtinIcon,
+              // 自动剥离旧版 v1 图标缓存键，并强锁 PeakTome / SupportOps-Agent 内置图标
+              iconCacheKey: hasValidV2Cache ? s.iconCacheKey : undefined,
+              normalizedMode:
+                hasValidV2Cache &&
+                (s.normalizedMode === 'full-bleed' || s.normalizedMode === 'framed')
+                  ? s.normalizedMode
+                  : undefined,
+              iconNeedsLightPlate: exclusive ? false : Boolean(s.iconNeedsLightPlate),
+              iconNeedsDarkPlate: exclusive ? false : Boolean(s.iconNeedsDarkPlate),
+              badgeColor: exclusive
+                ? exclusive.badgeColor
+                : typeof s.badgeColor === 'string' && s.badgeColor
+                  ? s.badgeColor
+                  : '#2d5a4c',
+              badgeText: exclusive
+                ? exclusive.badgeText
+                : String(s.badgeText || s.title?.slice(0, 2) || 'WB')
+                    .slice(0, 2)
+                    .toUpperCase(),
+              keywords: Array.isArray(s.keywords)
+                ? s.keywords.map((k) => String(k))
+                : [],
+              visitTimestamps: Array.isArray(s.visitTimestamps)
+                ? s.visitTimestamps.filter((t) => typeof t === 'number').slice(-50)
+                : [],
+              visitCount:
+                typeof s.visitCount === 'number' ? s.visitCount : 0,
+              lastVisitedAt:
+                typeof s.lastVisitedAt === 'number' ? s.lastVisitedAt : null,
+              order: typeof s.order === 'number' ? s.order : idx,
+            };
+          })
       : defaults.shortcuts;
 
   const settingsSrc: Partial<AppSettings> = src.settings ?? {};
@@ -533,9 +547,7 @@ export async function purgeLegacyIconCache(): Promise<number> {
 export function restorePresetBrandIcons(state: WorkbenchState): boolean {
   let changed = false;
   for (const sc of state.shortcuts) {
-    const normUrl = sc.url.replace(/\/+$/, '').toLowerCase();
-    const spec =
-      PRESET_BRAND_BY_ID[sc.id] ?? PRESET_BRAND_BY_URL[normUrl] ?? null;
+    const spec = matchPresetBrandSpec(sc);
     if (!spec) continue;
 
     if (

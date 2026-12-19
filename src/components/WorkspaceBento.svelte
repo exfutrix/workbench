@@ -10,6 +10,7 @@
   import ExternalLink from 'lucide-svelte/icons/external-link';
   import Server from 'lucide-svelte/icons/server';
   import { store } from '$lib/store.svelte';
+  import ViewSwitcher from './ViewSwitcher.svelte';
 
   interface Props {
     onEditMilestone: () => void;
@@ -56,7 +57,12 @@
   }
 </script>
 
-<section class="bento" aria-label="个人工作台">
+<div class="workspace-view">
+  <div class="workspace-switcher">
+    <ViewSwitcher compact />
+  </div>
+
+  <section class="bento" aria-label="个人工作台">
   <!-- 卡片 1：项目封板里程碑 -->
   <article class="card card-milestone">
     <div class="card-head">
@@ -263,15 +269,30 @@
       </ul>
     {/if}
   </article>
-</section>
+  </section>
+</div>
 
 <style>
+  .workspace-view {
+    width: 100%;
+    max-width: 1060px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .workspace-switcher {
+    margin-bottom: 22px;
+    display: flex;
+    justify-content: center;
+  }
+
   .bento {
     width: 100%;
     max-width: 1060px;
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 16px;
+    gap: 18px;
     align-items: stretch;
   }
 
@@ -279,10 +300,10 @@
     display: flex;
     flex-direction: column;
     background: var(--bg-surface);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--r-panel);
-    box-shadow: var(--shadow-tile);
-    padding: 20px;
+    border: 1px solid var(--card-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+    padding: 24px 26px;
     min-width: 0;
   }
 
@@ -398,8 +419,10 @@
   .todo-input {
     flex: 1;
     min-width: 0;
-    height: 34px;
+    height: 36px;
     font-size: 0.84375rem;
+    background: var(--bg-subtle);
+    border-color: transparent;
   }
 
   .todo-list {
@@ -409,25 +432,26 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 2px;
     max-height: 240px;
     overflow-y: auto;
     overflow-x: hidden;
   }
 
   .todo-item {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 8px 10px;
+    padding: 9px 10px;
     border-radius: 10px;
-    border: 1px solid transparent;
+    border: none;
     min-width: 0;
     transition: background-color var(--dur-mid) var(--ease-out);
   }
 
   .todo-item:hover {
-    background: var(--bg-subtle);
+    background: var(--list-row-hover);
   }
 
   .todo-check {
@@ -490,27 +514,49 @@
     font-size: 0.8125rem;
   }
 
-  /* Snippets */
+  /* Snippets（无套娃灰框：透明行 + 发丝分割线） */
   .snippet-list {
     flex: 1;
     list-style: none;
-    margin: 0 0 14px;
+    margin: 0 0 16px;
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0;
   }
 
   .snippet-row {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 9px 12px;
+    padding: 11px 10px;
     border-radius: 10px;
-    background: var(--bg-canvas);
-    border: 1px solid var(--border-hairline);
+    background: transparent;
+    border: none;
     min-width: 0;
+    transition: background-color var(--dur-mid) var(--ease-out);
+  }
+
+  .snippet-row::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 1px;
+    background: var(--list-divider);
+    pointer-events: none;
+  }
+
+  .snippet-row:last-child::after,
+  .snippet-row:hover::after {
+    opacity: 0;
+  }
+
+  .snippet-row:hover {
+    background: var(--list-row-hover);
   }
 
   .snippet-info {
@@ -574,18 +620,22 @@
   .snippet-label-in {
     width: 112px;
     flex-shrink: 0;
-    height: 34px;
+    height: 36px;
     font-size: 0.8125rem;
+    background: var(--bg-subtle);
+    border-color: transparent;
   }
 
   .snippet-cmd-in {
     flex: 1;
     min-width: 0;
-    height: 34px;
+    height: 36px;
     font-size: 0.8125rem;
+    background: var(--bg-subtle);
+    border-color: transparent;
   }
 
-  /* Services quick switch card */
+  /* Services quick switch card（无套娃灰框：透明行 + 发丝分割线） */
   .collapse-trigger {
     display: inline-flex;
     align-items: center;
@@ -597,7 +647,7 @@
   }
 
   .service-note {
-    margin: 0 0 14px;
+    margin: 0 0 10px;
     font-size: 0.78125rem;
     line-height: 1.5;
     color: var(--fg-muted);
@@ -610,18 +660,40 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0;
   }
 
   .service-row {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 11px 10px;
     border-radius: 10px;
-    border: 1px solid var(--border-hairline);
-    background: var(--bg-canvas);
+    border: none;
+    background: transparent;
+    transition: background-color var(--dur-mid) var(--ease-out);
+  }
+
+  .service-row::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 1px;
+    background: var(--list-divider);
+    pointer-events: none;
+  }
+
+  .service-row:last-child::after,
+  .service-row:hover::after {
+    opacity: 0;
+  }
+
+  .service-row:hover {
+    background: var(--list-row-hover);
   }
 
   .service-name {
@@ -657,10 +729,12 @@
     padding: 0 8px;
     border-radius: 6px;
     border: 1px solid var(--border-hairline);
-    background: var(--bg-surface);
+    background: transparent;
     color: var(--fg-secondary);
     font-size: 0.71875rem;
     font-weight: 500;
+    transition: border-color var(--dur-mid) var(--ease-out),
+      color var(--dur-mid) var(--ease-out);
   }
 
   .chip-link:hover {

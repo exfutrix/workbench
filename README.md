@@ -19,7 +19,7 @@
   - `Alt+Shift+L` 原生侧边栏（`整理标签` / `待办焦点` / `常用片段`）：按需申请 `tabs` 可选权限，支持 `Shift` 连续多选、Pragmatic DnD 拖拽标签至分组胶囊归档、可选归档后关闭原标签页，并与主页面双向实时同步。
   - 地址栏 Omnibox（关键字 `w `）：直接检索快捷方式或使用 Bang 前缀跳转。
 - **主题、安全与跨端同步**：
-  - 4 套 OKLCH 无噪点高对比度主题（宣纸书房 / 深邃工作室 / 极简冷白 / 柔和晨雾），零 `Inter` 字体，零 CDN 字体请求。
+  - 4 套高对比度无噪点主题（晴空幻光 / 宣纸书房 / 深邃工作室 / 极简冷白），零 `Inter` 字体，零 CDN 字体请求。
   - 可选本地壁纸上传，离屏 Canvas 离线预烘焙模糊与暗度后存入 IndexedDB，运行时零全屏实时 `backdrop-filter`。
   - 90 天 IndexedDB 每日自动滚动快照、20 步内存撤销栈（`Ctrl+Z`）、JSON 导入/导出与纯前端 `DOMParser` 导入 Chrome `bookmarks.html`。
   - 按需懒加载 **GitHub Gist** 免服务器同步（Secret Gist + `If-None-Match` ETag 省配额 + 可选原生 Web Crypto `PBKDF2 + AES-GCM-256` 端到端加密）；PAT 与口令仅存本地独立键位，绝不写入 Gist 或 JSON 备份；双端并发修改时强制弹出三选一冲突对比弹窗（智能合并 / 拉取覆盖 / 本地覆盖）。

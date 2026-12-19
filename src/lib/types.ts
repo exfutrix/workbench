@@ -1,4 +1,4 @@
-export type ThemeId = 'paper' | 'dark' | 'apple' | 'mist';
+export type ThemeId = 'atmosphere' | 'paper' | 'dark' | 'apple';
 export type IconSize = 'standard' | 'compact';
 export type ViewLayer = 'launcher' | 'workspace';
 export type IconMode = 'builtin' | 'auto' | 'cover' | 'badge';

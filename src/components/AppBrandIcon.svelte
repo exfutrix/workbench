@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { matchExclusiveBrandSpec } from '$lib/defaults';
   import { getCachedIconObjectUrl } from '$lib/icons/pipeline';
   import { getExtensionFaviconUrl } from '$lib/storage';
   import { store } from '$lib/store.svelte';
@@ -48,7 +49,14 @@
     bilibili: '#247ba0',
   };
 
-  let isBuiltin = $derived(iconMode === 'builtin' && Boolean(builtinIcon));
+  let exclusiveBrand = $derived(matchExclusiveBrandSpec({ title, url }));
+  let effectiveBuiltinIcon = $derived<BuiltinIconId | undefined>(
+    builtinIcon ?? (iconMode !== 'badge' ? exclusiveBrand?.builtinIcon : undefined)
+  );
+  let isBuiltin = $derived(
+    (iconMode === 'builtin' && Boolean(builtinIcon)) ||
+      (iconMode !== 'badge' && Boolean(exclusiveBrand))
+  );
   let isBadge = $derived(iconMode === 'badge');
 
   $effect(() => {
@@ -87,7 +95,7 @@
   let isDarkTheme = $derived(store.data.settings.theme === 'dark');
 
   let plateBg = $derived.by(() => {
-    if (isBuiltin && builtinIcon) return ICON_BG[builtinIcon];
+    if (isBuiltin && effectiveBuiltinIcon) return ICON_BG[effectiveBuiltinIcon];
     if (isBadge) return badgeColor;
     if (isFullBleedCached) return 'transparent';
     if (cachedUrl && normalizedMode === 'framed') {
@@ -109,7 +117,7 @@
   class:is-framed={Boolean(!isBuiltin && !isBadge && cachedUrl && !isFullBleedCached)}
   style:background={plateBg}
 >
-  {#if isBuiltin && builtinIcon}
+  {#if isBuiltin && effectiveBuiltinIcon}
     <svg
       class="builtin-svg"
       width={size}
@@ -123,7 +131,7 @@
       stroke-linejoin="round"
       aria-hidden="true"
     >
-      {#if builtinIcon === 'chatgpt'}
+      {#if effectiveBuiltinIcon === 'chatgpt'}
         <circle cx="12" cy="12" r="3" />
         <path d="M12 3a4.5 4.5 0 0 1 4.2 6" />
         <path d="M19.8 7.5a4.5 4.5 0 0 1-3.1 6.7" />
@@ -131,38 +139,38 @@
         <path d="M12 21a4.5 4.5 0 0 1-4.2-6" />
         <path d="M4.2 16.5a4.5 4.5 0 0 1 3.1-6.7" />
         <path d="M4.2 7.5a4.5 4.5 0 0 1 7.3-1" />
-      {:else if builtinIcon === 'grok'}
+      {:else if effectiveBuiltinIcon === 'grok'}
         <circle cx="12" cy="12" r="8.2" />
         <path d="M6.8 17.2 17.6 6.4" stroke-width="2" />
-      {:else if builtinIcon === 'deepseek'}
+      {:else if effectiveBuiltinIcon === 'deepseek'}
         <path d="M4 13.5c2.2-5 7.5-7 13-5.2 2 .7 3.2 2 3.2 3.7 0 2.8-2.6 5.2-6.8 5.2-3.4 0-5.4-1.3-6.6-2.8" />
         <path d="M17.5 11.2h.01" stroke-width="2.5" />
         <path d="M4 13.5c-1-1.6-.6-3.2.5-4" />
-      {:else if builtinIcon === 'claude'}
+      {:else if effectiveBuiltinIcon === 'claude'}
         <path d="M12 4v16" />
         <path d="M4 12h16" />
         <path d="M6.3 6.3l11.4 11.4" />
         <path d="M17.7 6.3 6.3 17.7" />
-      {:else if builtinIcon === 'github'}
+      {:else if effectiveBuiltinIcon === 'github'}
         <path d="M9 19c-4.2 1.3-4.2-2.2-5.8-2.7" />
         <path d="M15 21v-3.5a3 3 0 0 0-.9-2.3c2.9-.3 5.9-1.4 5.9-6.3a4.9 4.9 0 0 0-1.3-3.4 4.5 4.5 0 0 0-.1-3.4s-1.1-.3-3.6 1.3a12.3 12.3 0 0 0-6 0C6.5 1.8 5.4 2.1 5.4 2.1a4.5 4.5 0 0 0-.1 3.4A4.9 4.9 0 0 0 4 8.9c0 4.9 3 6 5.9 6.3a3 3 0 0 0-.9 2.3V21" />
-      {:else if builtinIcon === 'peaktome'}
+      {:else if effectiveBuiltinIcon === 'peaktome'}
         <path d="M3.8 15.8 9.6 6.4l3.6 5.3 2.5-3.2 4.5 7.3" />
         <path d="M3 18.8c3-1.2 6.2-1.2 9 .7 2.8-1.9 6-1.9 9-.7" />
-      {:else if builtinIcon === 'supportops'}
+      {:else if effectiveBuiltinIcon === 'supportops'}
         <path d="M4.5 13v-1a7.5 7.5 0 0 1 15 0v1" />
         <rect x="3" y="12" width="3.5" height="6" rx="1.5" />
         <rect x="17.5" y="12" width="3.5" height="6" rx="1.5" />
         <path d="M19 18v1a2.5 2.5 0 0 1-2.5 2.5H13" />
-      {:else if builtinIcon === 'obsidian'}
+      {:else if effectiveBuiltinIcon === 'obsidian'}
         <polygon points="12 3 19 8.5 16.5 19.5 10.5 21 5 14 7.5 6.5" />
         <path d="M12 3 9.5 11.5 16.5 19.5" />
         <path d="M9.5 11.5 5 14" />
         <path d="M9.5 11.5 19 8.5" />
-      {:else if builtinIcon === 'youtube'}
+      {:else if effectiveBuiltinIcon === 'youtube'}
         <rect x="3" y="5.5" width="18" height="13" rx="3.5" />
         <polygon points="10.2 9.4 15.5 12 10.2 14.6" fill="#f7f6f2" stroke="none" />
-      {:else if builtinIcon === 'bilibili'}
+      {:else if effectiveBuiltinIcon === 'bilibili'}
         <path d="m8 4 3 3" />
         <path d="m16 4-3 3" />
         <rect x="3.5" y="7" width="17" height="12" rx="3" />

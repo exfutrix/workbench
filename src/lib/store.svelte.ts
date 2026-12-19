@@ -1,5 +1,9 @@
 import { parseChromeBookmarksHtml } from './bookmarks';
-import { createDefaultState, todayIsoDate } from './defaults';
+import {
+  createDefaultState,
+  matchExclusiveBrandSpec,
+  todayIsoDate,
+} from './defaults';
 import { generateOklchBadge } from './icons/badge';
 import { fetchAndNormalizeIcon } from './icons/pipeline';
 import {
@@ -448,10 +452,26 @@ class WorkbenchStore {
         existing.groupId = input.groupId;
         existing.alias = cleanAlias;
         existing.isSearchTemplate = isTpl;
-        if (input.iconMode) existing.iconMode = input.iconMode;
-        if (input.badgeColor) existing.badgeColor = input.badgeColor;
-        if (input.badgeText) {
-          existing.badgeText = input.badgeText.slice(0, 2).toUpperCase();
+        const exclusive = matchExclusiveBrandSpec({
+          id: existing.id,
+          title: cleanTitle,
+          url: normalizedUrl,
+        });
+        if (exclusive && input.iconMode !== 'badge') {
+          existing.builtinIcon = exclusive.builtinIcon;
+          existing.iconMode = 'builtin';
+          existing.badgeColor = exclusive.badgeColor;
+          existing.badgeText = exclusive.badgeText;
+          existing.iconCacheKey = undefined;
+          existing.normalizedMode = undefined;
+          existing.iconNeedsLightPlate = false;
+          existing.iconNeedsDarkPlate = false;
+        } else {
+          if (input.iconMode) existing.iconMode = input.iconMode;
+          if (input.badgeColor) existing.badgeColor = input.badgeColor;
+          if (input.badgeText) {
+            existing.badgeText = input.badgeText.slice(0, 2).toUpperCase();
+          }
         }
         this.persist();
         this.showToast(`已更新「${cleanTitle}」`);
@@ -464,8 +484,15 @@ class WorkbenchStore {
       -1
     );
     const badgeAuto = generateOklchBadge(normalizedUrl, cleanTitle);
+    const newId = `sc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const exclusiveNew = matchExclusiveBrandSpec({
+      id: newId,
+      title: cleanTitle,
+      url: normalizedUrl,
+    });
+    const lockBuiltin = Boolean(exclusiveNew && input.iconMode !== 'badge');
     const newItem: ShortcutItem = {
-      id: `sc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      id: newId,
       groupId: input.groupId || this.data.groups[0].id,
       folderId: null,
       title: cleanTitle,
@@ -473,11 +500,14 @@ class WorkbenchStore {
       altUrl: normalizedAlt,
       alias: cleanAlias,
       isSearchTemplate: isTpl,
-      iconMode: input.iconMode || 'badge',
-      badgeColor: input.badgeColor || badgeAuto.badgeColor,
-      badgeText: (input.badgeText || badgeAuto.badgeText)
-        .slice(0, 2)
-        .toUpperCase(),
+      iconMode: lockBuiltin ? 'builtin' : input.iconMode || 'badge',
+      builtinIcon: lockBuiltin ? exclusiveNew!.builtinIcon : undefined,
+      badgeColor: lockBuiltin
+        ? exclusiveNew!.badgeColor
+        : input.badgeColor || badgeAuto.badgeColor,
+      badgeText: lockBuiltin
+        ? exclusiveNew!.badgeText
+        : (input.badgeText || badgeAuto.badgeText).slice(0, 2).toUpperCase(),
       keywords: [],
       visitTimestamps: [],
       visitCount: 0,
@@ -488,7 +518,7 @@ class WorkbenchStore {
     this.persist();
     this.showToast(`已添加「${cleanTitle}」`);
 
-    // 仅在新增条目且用户显式选择自动/满幅图标模式时异步触发四级归一化管线
+    // 仅在新增条目且非专属内置图标、用户显式选择自动/满幅图标模式时异步触发四级归一化管线
     if (
       !newItem.builtinIcon &&
       (input.iconMode === 'auto' || input.iconMode === 'cover')
@@ -501,6 +531,24 @@ class WorkbenchStore {
   async refreshShortcutIcon(shortcutId: string, silent = false): Promise<void> {
     const target = this.data.shortcuts.find((s) => s.id === shortcutId);
     if (!target) return;
+
+    // 强锁专属仓库内置矢量图标（PeakTome / SupportOps-Agent），严禁被 GitHub 图标覆盖
+    const exclusive = matchExclusiveBrandSpec(target);
+    if (exclusive) {
+      target.iconMode = 'builtin';
+      target.builtinIcon = exclusive.builtinIcon;
+      target.badgeColor = exclusive.badgeColor;
+      target.badgeText = exclusive.badgeText;
+      target.iconCacheKey = undefined;
+      target.normalizedMode = undefined;
+      target.iconNeedsLightPlate = false;
+      target.iconNeedsDarkPlate = false;
+      this.persist(false);
+      if (!silent) {
+        this.showToast(`「${target.title}」已保留专属内置图标`);
+      }
+      return;
+    }
 
     // 保护自带专属矢量图标的条目，严禁静默覆盖
     if (silent && (target.builtinIcon || target.iconMode === 'builtin')) {

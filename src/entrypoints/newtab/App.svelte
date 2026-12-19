@@ -27,6 +27,7 @@
 
   let paletteOpen = $state(false);
   let paletteInitialQuery = $state('');
+  let heroRef = $state<HeroHeader | null>(null);
   let settingsOpen = $state(false);
   let settingsInitialTab = $state<'basic' | 'full'>('basic');
   let milestoneOpen = $state(false);
@@ -224,11 +225,18 @@
     }
   }
 
+  function isLauncherVisible(): boolean {
+    return store.data.settings.activeView !== 'workspace' || store.data.settings.focusMode;
+  }
+
   function handleGlobalKeydown(e: KeyboardEvent) {
-    // Ctrl/Cmd + K：任意层瞬开 0ms 命令面板
+    // Ctrl/Cmd + K：启动页原地聚焦搜索框；工作台唤起 Spotlight 浮层
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      if (paletteOpen) {
+      if (isLauncherVisible() && !isOverlayOpen()) {
+        ctxState.open = false;
+        heroRef?.toggleSearchFocus();
+      } else if (paletteOpen) {
         closePalette();
       } else {
         openPalette('');
@@ -297,10 +305,14 @@
 
     if (isOverlayOpen()) return;
 
-    // / 呼出命令面板
+    // / 呼出搜索（启动页原地聚焦，工作台唤起 Spotlight）
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
-      openPalette('');
+      if (isLauncherVisible()) {
+        heroRef?.focusSearch('');
+      } else {
+        openPalette('');
+      }
       return;
     }
 
@@ -323,7 +335,7 @@
       return;
     }
 
-    // Layer 1 直接打字无缝接管进入 Layer 3 命令面板
+    // Layer 1 直接打字原地进入搜索胶囊（无遮罩弹窗）
     if (
       store.data.settings.activeView === 'launcher' &&
       !store.data.settings.focusMode &&
@@ -334,7 +346,7 @@
       e.key !== ' '
     ) {
       e.preventDefault();
-      openPalette(e.key);
+      heroRef?.focusSearch(e.key);
     }
   }
 </script>
@@ -350,10 +362,7 @@
 {/if}
 
 <div class="wb-shell">
-  <TopBar
-    onOpenPalette={() => openPalette('')}
-    onOpenSettings={() => (settingsOpen = true)}
-  />
+  <TopBar onOpenSettings={() => (settingsOpen = true)} />
 
   <main
     class="wb-main"
@@ -365,8 +374,17 @@
       <WorkspaceBento onEditMilestone={() => (milestoneOpen = true)} />
     {:else}
       <HeroHeader
-        onOpenPalette={() => openPalette('')}
+        bind:this={heroRef}
         onEditMilestone={() => (milestoneOpen = true)}
+        onAddShortcut={() => {
+          editingShortcut = null;
+          shortcutDefaultGroup =
+            store.data.settings.activeGroupId === 'all'
+              ? undefined
+              : store.data.settings.activeGroupId;
+          shortcutModalOpen = true;
+        }}
+        onRunCommand={handleRunCommand}
       />
 
       {#if store.data.settings.focusMode}

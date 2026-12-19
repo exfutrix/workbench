@@ -17,8 +17,9 @@ colors:
   apple-canvas: "oklch(0.968 0.004 255)"
   apple-ink: "oklch(0.195 0.010 255)"
   apple-accent: "oklch(0.480 0.145 255)"
-  mist-ink: "oklch(0.225 0.016 215)"
-  mist-accent: "oklch(0.455 0.095 186)"
+  atmosphere-canvas: "#f8fbff"
+  atmosphere-ink: "#14181f"
+  atmosphere-accent: "oklch(0.50 0.155 256)"
 typography:
   display-clock:
     fontFamily: "'SF Pro Display', 'Segoe UI Variable Display', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif"
@@ -48,8 +49,9 @@ rounded:
   sm: "8px"
   md: "12px"
   squircle: "17px"
-  panel: "18px"
-  pill: "999px"
+  panel: "20px"
+  card: "24px"
+  pill: "9999px"
 ---
 
 # Design System: Workbench · OKLCH Four-Layer Launcher
@@ -58,12 +60,12 @@ rounded:
 
 Workbench pairs a calm centered launchpad with a crisp Linear-inspired dark studio discipline and warm xuan-paper default light aesthetics. Built on **WXT + Svelte 5 (Runes) + TypeScript + Vite**, every visual surface derives from OKLCH perceptually uniform CSS variables with zero background noise, zero neon glow, and strict frequency-graded motion.
 
-## Four Noise-Free OKLCH Themes
+## Four Noise-Free Themes
 
-1. **宣纸书房 (`paper`, default light)**: Warm rice-paper ground (`oklch(0.962 0.009 82)`), whisper-fine hairlines, restrained seal cinnabar accent (`oklch(0.485 0.145 27)`), zero cheap shadows or glow.
-2. **深邃工作室 (`dark`, flagship dark)**: Linear-inspired cool charcoal layered elevation (`oklch(0.165)` -> `0.205` -> `0.245`), ~15:1 primary text contrast (`oklch(0.945)` avoiding harsh pure black/white), crisp `1px rgba(255,255,255,0.06)` hairlines, and subtle top-edge inner highlight.
-3. **极简冷白 (`apple`)**: Clean Apple desktop cool white (`oklch(0.968 0.004 255)`) with disciplined cobalt accent (`oklch(0.480 0.145 255)`).
-4. **柔和晨雾 (`mist`)**: Low-saturation dawn gradient ground with high-contrast frosted light surfaces and calm mineral teal accent (`oklch(0.455 0.095 186)`).
+1. **晴空幻光 (`atmosphere`, default flagship)**: Cool pure white `#f8fbff` with dual-state ambient radial glows (glacial sky-blue on Layer 1, soft lavender/indigo on Layer 2) and borderless floating `#ffffff` surfaces lifted by ambient-tinted shadows.
+2. **宣纸书房 (`paper`)**: Warm rice-paper ground (`oklch(0.962 0.009 82)`), whisper-fine hairlines, and restrained seal cinnabar accent (`oklch(0.485 0.145 27)`).
+3. **深邃工作室 (`dark`, flagship dark)**: Linear-inspired cool charcoal layered elevation (`oklch(0.162)` -> `0.202` -> `0.238`), ~15:1 primary text contrast (`oklch(0.938)` avoiding harsh pure black/white), crisp `1px rgba(255,255,255,0.07)` hairlines, and subtle top-edge inner highlight.
+4. **极简冷白 (`apple`)**: Clean Apple desktop cool white (`oklch(0.968 0.004 255)`) with disciplined cobalt accent (`oklch(0.480 0.145 255)`).
 
 ## Typography & Geometry
 

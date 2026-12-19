@@ -198,6 +198,8 @@ async function assertStateHealth(page, scope, collector, opts = {}) {
       '.popup-shell',
       '.sp-shell',
       '.palette-shell',
+      '.spotlight-capsule',
+      '.search-dropdown',
       '.ctx-menu',
     ];
     for (const sel of containerSelectors) {
@@ -349,17 +351,163 @@ async function runDesktopFullMatrix(browser) {
   }
   await page.mouse.move(10, 10);
 
-  await assertStateHealth(page, '1440/layer1-paper', collector, {
+  // 默认旗舰主题 atmosphere 与新 Hero 布局断言
+  const layoutMeta = await page.evaluate(() => ({
+    theme: document.documentElement.getAttribute('data-theme'),
+    view: document.documentElement.getAttribute('data-view'),
+    brandCount: document.querySelectorAll('.topbar-brand').length,
+    capsuleHeight: document.querySelector('.search-capsule')?.getBoundingClientRect().height || 0,
+  }));
+  if (layoutMeta.theme !== 'atmosphere') {
+    recordIssue('1440/default-theme', `默认主题应为 atmosphere，实际=${layoutMeta.theme}`);
+  } else {
+    recordPass('1440/default-theme-atmosphere');
+  }
+  if (layoutMeta.view !== 'launcher') {
+    recordIssue('1440/default-view', `默认视图应为 launcher，实际=${layoutMeta.view}`);
+  } else {
+    recordPass('1440/default-view-launcher');
+  }
+  if (layoutMeta.brandCount !== 0) {
+    recordIssue('1440/topbar-brand-removed', `顶栏不应再包含 .topbar-brand，实际数量=${layoutMeta.brandCount}`);
+  } else {
+    recordPass('1440/topbar-brand-removed');
+  }
+  if (layoutMeta.capsuleHeight < 56 || layoutMeta.capsuleHeight > 60) {
+    recordIssue('1440/search-capsule-height', `搜索胶囊高度应为 ~58px，实际=${layoutMeta.capsuleHeight.toFixed(1)}px`);
+  } else {
+    recordPass('1440/search-capsule-58px');
+  }
+
+  await assertStateHealth(page, '1440/layer1-atmosphere', collector, {
     checkTileLabelNoClip: true,
   });
-  await maybeShot(page, '01-desktop-1440-paper-layer1.png');
+  await maybeShot(page, '01-desktop-1440-atmosphere-layer1.png');
 
-  // 四套主题遍历（paper -> dark -> apple -> mist -> dark -> paper）
+  // ViewSwitcher 纯文字极简校验（零图标、零 1/2 角标）
+  const switcherMeta = await page.evaluate(() => ({
+    svgCount: document.querySelectorAll('.view-switcher svg').length,
+    keyCount: document.querySelectorAll('.view-switcher .tab-key').length,
+  }));
+  if (switcherMeta.svgCount !== 0 || switcherMeta.keyCount !== 0) {
+    recordIssue(
+      '1440/view-switcher-pure-text',
+      `ViewSwitcher 不应含图标或角标，实际 svg=${switcherMeta.svgCount}, key=${switcherMeta.keyCount}`
+    );
+  } else {
+    recordPass('1440/view-switcher-pure-text');
+  }
+
+  // PeakTome 与 SupportOps-Agent 专属内置 SVG 锁定校验（严禁渲染 <img> GitHub 小黑猫）
+  const checkExclusiveIcons = async (scope) => {
+    const iconCheck = await page.evaluate(() => {
+      const results = [];
+      for (const name of ['PeakTome', 'SupportOps-Agent']) {
+        const tile = [...document.querySelectorAll('.tile')].find((el) =>
+          el.textContent?.includes(name)
+        );
+        if (!tile) {
+          results.push(`${name}: 未找到磁贴`);
+          continue;
+        }
+        const svg = tile.querySelector('svg.builtin-svg');
+        const img = tile.querySelector('img');
+        if (!svg || img) {
+          results.push(`${name}: svg=${Boolean(svg)}, img=${Boolean(img)}`);
+        }
+      }
+      return results;
+    });
+    if (iconCheck.length > 0) {
+      recordIssue(scope, iconCheck.join('; '));
+    } else {
+      recordPass(scope);
+    }
+  };
+  await checkExclusiveIcons('1440/exclusive-icons-initial');
+
+  // Layer 1 原地搜索完整链路：点击无弹窗 -> 空态无下拉 -> 输入 bz/pt/128*64/> -> Esc 收起
+  await page.click('.hero-search-input');
+  await page.waitForTimeout(80);
+  const focusCheck = await page.evaluate(() => ({
+    isFocused: document.activeElement?.classList.contains('hero-search-input'),
+    backdropCount: document.querySelectorAll('.palette-backdrop').length,
+    dropdownCount: document.querySelectorAll('.search-dropdown').length,
+  }));
+  if (!focusCheck.isFocused || focusCheck.backdropCount !== 0 || focusCheck.dropdownCount !== 0) {
+    recordIssue('1440/inline-search-empty', JSON.stringify(focusCheck));
+  } else {
+    recordPass('1440/inline-search-empty');
+  }
+
+  const inlineCases = [
+    { q: 'bz', expectText: '哔哩哔哩', shot: '01b-desktop-1440-inline-search-bz.png' },
+    { q: 'pt', expectText: 'PeakTome', shot: '01c-desktop-1440-inline-search-pt.png' },
+    { q: '128*64', expectText: '= 8192', shot: null },
+    { q: '>', expectText: '立即同步云端', shot: null },
+  ];
+  for (const tc of inlineCases) {
+    await page.fill('.hero-search-input', tc.q);
+    await page.waitForTimeout(80);
+    const ddMeta = await page.evaluate(() => ({
+      visible: Boolean(document.querySelector('.search-dropdown')),
+      text: document.querySelector('#palette-listbox')?.textContent || '',
+      footerCount: document.querySelectorAll('.palette-footer').length,
+      sectionCount: document.querySelectorAll('.palette-section').length,
+      backdropCount: document.querySelectorAll('.palette-backdrop').length,
+    }));
+    if (
+      !ddMeta.visible ||
+      !ddMeta.text.includes(tc.expectText) ||
+      ddMeta.footerCount !== 0 ||
+      ddMeta.sectionCount !== 0 ||
+      ddMeta.backdropCount !== 0
+    ) {
+      recordIssue(
+        `1440/inline-search-${tc.q}`,
+        `visible=${ddMeta.visible} hit=${ddMeta.text.includes(tc.expectText)} footer=${ddMeta.footerCount} section=${ddMeta.sectionCount} backdrop=${ddMeta.backdropCount}`
+      );
+    } else {
+      recordPass(`1440/inline-search-${tc.q}`);
+    }
+    if (tc.shot) {
+      await assertStateHealth(page, `1440/inline-dropdown-${tc.q}`, collector);
+      await maybeShot(page, tc.shot);
+    }
+  }
+  const inlineFirstDesc = await page.locator('.hero-search-input').getAttribute('aria-activedescendant');
+  await page.keyboard.press('ArrowDown');
+  const inlineSecondDesc = await page.locator('.hero-search-input').getAttribute('aria-activedescendant');
+  if (!inlineFirstDesc || !inlineSecondDesc || inlineFirstDesc === inlineSecondDesc) {
+    recordIssue('1440/inline-search-arrows', `方向键未更新 aria-activedescendant (${inlineFirstDesc} -> ${inlineSecondDesc})`);
+  } else {
+    recordPass('1440/inline-search-arrows');
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(60);
+  const escCheck = await page.evaluate(() => ({
+    val: document.querySelector('.hero-search-input')?.value || '',
+    dropdownCount: document.querySelectorAll('.search-dropdown').length,
+  }));
+  if (escCheck.val !== '' || escCheck.dropdownCount !== 0) {
+    recordIssue('1440/inline-search-esc', JSON.stringify(escCheck));
+  } else {
+    recordPass('1440/inline-search-esc');
+  }
+
+  // 搜索胶囊内左侧 + 按钮直接打开「添加快捷方式」弹窗
+  await page.click('.search-add-btn');
+  await page.waitForSelector('#shortcut-modal-title');
+  recordPass('1440/search-add-btn-opens-modal');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(120);
+
+  // 四套主题遍历（atmosphere -> dark -> paper -> apple -> atmosphere）
   const themeOrder = [
     { label: '深邃工作室', id: 'dark', shot: '02-desktop-1440-dark-layer1.png' },
-    { label: '极简冷白', id: 'apple', shot: '03-desktop-1440-apple-layer1.png' },
-    { label: '柔和晨雾', id: 'mist', shot: '04-desktop-1440-mist-layer1.png' },
-    { label: '宣纸书房', id: 'paper', shot: null },
+    { label: '宣纸书房', id: 'paper', shot: '03-desktop-1440-paper-layer1.png' },
+    { label: '极简冷白', id: 'apple', shot: '04-desktop-1440-apple-layer1.png' },
+    { label: '晴空幻光', id: 'atmosphere', shot: null },
   ];
 
   await page.click('button[aria-label="打开偏好设置"]');
@@ -429,11 +577,17 @@ async function runDesktopFullMatrix(browser) {
   // Layer 2 Bento 工作台（同行等高对齐 + 待办 CRUD + 片段 CRUD）
   await page.locator('.view-tab', { hasText: '工作台' }).click();
   await page.waitForSelector('.bento');
-  await page.waitForTimeout(240);
-  await assertStateHealth(page, '1440/layer2-bento-paper', collector, {
+  await page.waitForTimeout(450);
+  const wsView = await page.evaluate(() => document.documentElement.getAttribute('data-view'));
+  if (wsView !== 'workspace') {
+    recordIssue('1440/view-attr-workspace', `工作台 data-view 应为 workspace，实际=${wsView}`);
+  } else {
+    recordPass('1440/view-attr-workspace');
+  }
+  await assertStateHealth(page, '1440/layer2-bento-atmosphere', collector, {
     checkBentoRowAlign: true,
   });
-  await maybeShot(page, '07-desktop-1440-bento-paper.png');
+  await maybeShot(page, '07-desktop-1440-bento-atmosphere.png');
 
   // 新增/勾选/删除待办
   await page.fill('.todo-input', 'QA 临时验证待办');
@@ -468,9 +622,18 @@ async function runDesktopFullMatrix(browser) {
   });
   await maybeShot(page, '08-desktop-1440-bento-dark.png');
 
-  // Layer 3 命令面板：bz / pt / 128*64 / gh test / > / 上下键
+  // Layer 2 Spotlight 浮层：空态仅展示纯白悬浮胶囊 -> 输入后展开精简下拉
   await page.keyboard.press('Control+k');
-  await page.waitForSelector('.palette-input');
+  await page.waitForSelector('.spotlight-capsule');
+  const spotlightEmpty = await page.evaluate(() => ({
+    dropdownCount: document.querySelectorAll('.search-dropdown').length,
+    footerCount: document.querySelectorAll('.palette-footer').length,
+  }));
+  if (spotlightEmpty.dropdownCount !== 0 || spotlightEmpty.footerCount !== 0) {
+    recordIssue('1440/spotlight-empty', JSON.stringify(spotlightEmpty));
+  } else {
+    recordPass('1440/spotlight-empty');
+  }
 
   const paletteCases = [
     { q: 'bz', expectText: '哔哩哔哩' },
@@ -511,9 +674,16 @@ async function runDesktopFullMatrix(browser) {
   await assertStateHealth(page, '1440/palette-commands', collector);
   await page.keyboard.press('Escape');
 
-  // 切回启动页 + 宣纸主题，测试弹窗 & 文件夹弹窗
+  // 切回启动页，测试弹窗 & 文件夹弹窗
   await page.locator('.view-tab', { hasText: '启动页' }).click();
   await page.waitForSelector('.tile-grid');
+  await page.waitForTimeout(240);
+  const backView = await page.evaluate(() => document.documentElement.getAttribute('data-view'));
+  if (backView !== 'launcher') {
+    recordIssue('1440/view-attr-launcher', `返回启动页 data-view 应为 launcher，实际=${backView}`);
+  } else {
+    recordPass('1440/view-attr-launcher');
+  }
 
   // + 添加快捷方式弹窗 -> 展开更多选项 -> 切换图标模式
   await page.click('.tile-add');
@@ -532,6 +702,30 @@ async function runDesktopFullMatrix(browser) {
   await page.waitForSelector('#milestone-modal-title');
   await assertStateHealth(page, '1440/milestone-modal', collector);
   await page.keyboard.press('Escape');
+
+  // 模拟旧版脏数据（PeakTome/SupportOps 改为 auto + 无 builtinIcon + 旧 ID）验证自动恢复锁定
+  await page.evaluate(() => {
+    localStorage.setItem('workbench_icon_fix_v2', '1');
+    localStorage.removeItem('workbench_icon_fix_v3');
+    const raw = localStorage.getItem('workbench_state_v3');
+    if (!raw) return;
+    const st = JSON.parse(raw);
+    for (const sc of st.shortcuts) {
+      if (sc.title === 'PeakTome') {
+        sc.id = 'legacy-pt';
+        sc.iconMode = 'auto';
+        delete sc.builtinIcon;
+      } else if (sc.title === 'SupportOps-Agent') {
+        sc.id = 'legacy-so';
+        sc.iconMode = 'auto';
+        delete sc.builtinIcon;
+      }
+    }
+    localStorage.setItem('workbench_state_v3', JSON.stringify(st));
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.tile-grid');
+  await checkExclusiveIcons('1440/exclusive-icons-legacy-recovered');
 
   // 写入测试文件夹验证 FolderPopover 渲染与交互
   await page.evaluate(() => {
@@ -623,6 +817,7 @@ async function runMobile390Matrix(browser) {
 
   await page.locator('.view-tab', { hasText: '工作台' }).click();
   await page.waitForSelector('.bento');
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(240);
   await assertStateHealth(page, '390/layer2-bento', collector);
   await maybeShot(page, '14-mobile-390-bento.png');
