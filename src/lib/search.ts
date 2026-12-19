@@ -1,13 +1,13 @@
 import PinyinMatch from 'pinyin-match';
-import { SEARCH_ENGINES, THEME_META } from './defaults';
+import { BANG_ENGINES, SEARCH_ENGINES, THEME_META } from './defaults';
 import { evaluateMath } from './math';
 import { isSafeUrl } from './storage';
 import type {
+  BangEngineDef,
   Folder,
   Group,
   OpenTabInfo,
   PaletteItem,
-  SearchEngineDef,
   SearchEngineId,
   ShortcutItem,
 } from './types';
@@ -173,7 +173,7 @@ export function detectDirectUrl(raw: string): string | null {
 }
 
 export interface ParsedBang {
-  engine: SearchEngineDef | null;
+  engine: BangEngineDef | null;
   templateShortcut: ShortcutItem | null;
   keyword: string;
   label: string;
@@ -198,14 +198,14 @@ export function parseBangQuery(
   const prefix = match[1].toLowerCase();
   const rest = match[2];
 
-  const builtIn = SEARCH_ENGINES.find((e) => e.bang === prefix);
+  const builtIn = BANG_ENGINES.find((e) => e.bang === prefix);
   if (builtIn) {
     return {
       engine: builtIn,
       templateShortcut: null,
       keyword: rest,
       label: builtIn.name,
-      isLocalOnly: builtIn.id === 'local',
+      isLocalOnly: Boolean(builtIn.isLocalOnly),
     };
   }
 
@@ -517,7 +517,7 @@ export function searchPalette(
   // 第五层：无站内匹配时回车默认引擎直搜（除非显式 s 仅搜站内）
   const hasLocalHit = exactPins.length > 0 || groupedMatches.size > 0;
   const fallbackEngine =
-    SEARCH_ENGINES.find((e) => e.id === defaultEngineId && e.id !== 'local') ??
+    SEARCH_ENGINES.find((e) => e.id === defaultEngineId) ??
     SEARCH_ENGINES[0];
 
   if (query && !bang.isLocalOnly && !hasLocalHit) {

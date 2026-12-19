@@ -1,6 +1,7 @@
 <script lang="ts">
   import X from 'lucide-svelte/icons/x';
   import FolderMinus from 'lucide-svelte/icons/folder-minus';
+  import { fadeSoft, popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { ContextMenuAction, Folder, ShortcutItem } from '$lib/types';
   import AppBrandIcon from './AppBrandIcon.svelte';
@@ -79,6 +80,7 @@
   <div
     class="modal-backdrop"
     role="presentation"
+    transition:fadeSoft={{ duration: 220 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) {
         commitName();
@@ -91,6 +93,7 @@
       role="dialog"
       aria-modal="true"
       aria-label={`文件夹：${folder.name}`}
+      transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <div class="folder-head">
         <input

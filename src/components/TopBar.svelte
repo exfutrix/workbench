@@ -10,61 +10,36 @@
   let { onOpenSettings }: Props = $props();
 </script>
 
-<header class="topbar" class:is-focus={store.data.settings.focusMode}>
-  <div class="topbar-spacer" aria-hidden="true"></div>
-
-  {#if store.data.settings.focusMode}
-    <div class="focus-indicator">禅意专注态 · 按 Esc 或 Z 返回</div>
-  {:else}
-    <div aria-hidden="true"></div>
-  {/if}
-
-  <div class="topbar-actions">
-    <button
-      type="button"
-      class="icon-btn"
-      title={store.data.settings.focusMode ? '退出专注态 (Z)' : '进入禅意专注态 (Z)'}
-      aria-label={store.data.settings.focusMode ? '退出专注态' : '进入禅意专注态'}
-      aria-pressed={store.data.settings.focusMode}
-      onclick={() => store.toggleFocusMode()}
-    >
-      <Focus size={16} strokeWidth={1.75} />
-    </button>
-    <button
-      type="button"
-      class="icon-btn"
-      title="偏好设置"
-      aria-label="打开偏好设置"
-      onclick={onOpenSettings}
-    >
-      <Settings2 size={16} strokeWidth={1.75} />
-    </button>
-  </div>
-</header>
+<!-- 独立视口右上角固定层：脱离一切带 transform 的容器，零抖动零闪跳 -->
+<div class="topbar-actions" aria-label="快捷控制">
+  <button
+    type="button"
+    class="icon-btn"
+    title={store.data.settings.focusMode ? '退出专注态 (Z)' : '进入专注态 (Z)'}
+    aria-label={store.data.settings.focusMode ? '退出专注态' : '进入专注态'}
+    aria-pressed={store.data.settings.focusMode}
+    onclick={() => store.toggleFocusMode()}
+  >
+    <Focus size={16} strokeWidth={1.75} />
+  </button>
+  <button
+    type="button"
+    class="icon-btn"
+    title="偏好设置"
+    aria-label="打开偏好设置"
+    onclick={onOpenSettings}
+  >
+    <Settings2 size={16} strokeWidth={1.75} />
+  </button>
+</div>
 
 <style>
-  .topbar {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    gap: 12px;
-    min-height: 36px;
-  }
-
-  .topbar-spacer {
-    min-width: 1px;
-  }
-
-  .focus-indicator {
-    justify-self: center;
-    font-size: 0.78125rem;
-    color: var(--fg-muted);
-    letter-spacing: 0.01em;
-  }
-
   .topbar-actions {
-    justify-self: end;
+    position: fixed;
+    top: 18px;
+    right: 24px;
+    z-index: 60;
+    width: auto;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -81,10 +56,10 @@
     background: transparent;
     color: var(--fg-primary);
     opacity: 0.45;
-    transition: opacity var(--dur-mid) var(--ease-out),
-      background-color var(--dur-mid) var(--ease-out),
-      color var(--dur-mid) var(--ease-out),
-      transform 120ms var(--ease-out);
+    transition: opacity var(--dur-mid) var(--ease-smooth),
+      background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
   }
 
   .icon-btn:hover,
@@ -95,7 +70,7 @@
   }
 
   .icon-btn:active {
-    transform: scale(0.96);
+    transform: scale(0.975);
   }
 
   .icon-btn[aria-pressed='true'] {
@@ -104,9 +79,10 @@
     color: var(--accent);
   }
 
-  @media (max-width: 640px) {
-    .focus-indicator {
-      font-size: 0.75rem;
+  @media (max-width: 540px) {
+    .topbar-actions {
+      top: 14px;
+      right: 14px;
     }
   }
 </style>

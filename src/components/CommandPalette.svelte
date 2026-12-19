@@ -1,6 +1,7 @@
 <script lang="ts">
   import Search from 'lucide-svelte/icons/search';
   import X from 'lucide-svelte/icons/x';
+  import { fadeSoft, popSoft } from '$lib/motion';
   import { searchPalette } from '$lib/search';
   import { executePaletteItem, loadAuthorizedOpenTabs } from '$lib/searchActions';
   import { store } from '$lib/store.svelte';
@@ -120,6 +121,7 @@
   <div
     class="palette-backdrop"
     role="presentation"
+    transition:fadeSoft={{ duration: 220 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) onClose();
     }}
@@ -129,6 +131,7 @@
       role="dialog"
       aria-modal="true"
       aria-label="全局命令面板"
+      transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <div class="spotlight-capsule">
         <Search size={18} strokeWidth={1.75} class="spotlight-icon" />
@@ -171,14 +174,20 @@
       </div>
 
       {#if hasQuery}
-        <SearchDropdownList
-          items={flatItems}
-          {activeIndex}
-          onHover={(i) => {
-            activeIndex = i;
-          }}
-          onSelect={(item, useAlt, newTab) => executeItem(item, useAlt, newTab)}
-        />
+        <div
+          class="spotlight-dd-wrap"
+          in:popSoft={{ duration: 220, y: -4, scale: 0.97 }}
+          out:popSoft={{ duration: 150, y: -4, scale: 0.98 }}
+        >
+          <SearchDropdownList
+            items={flatItems}
+            {activeIndex}
+            onHover={(i) => {
+              activeIndex = i;
+            }}
+            onSelect={(item, useAlt, newTab) => executeItem(item, useAlt, newTab)}
+          />
+        </div>
       {/if}
     </div>
   </div>
@@ -272,13 +281,18 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background-color var(--dur-mid) var(--ease-out),
-      color var(--dur-mid) var(--ease-out);
+    transition: background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
   }
 
   .spotlight-clear:hover {
     background: var(--bg-subtle);
     color: var(--fg-primary);
+  }
+
+  .spotlight-clear:active {
+    transform: scale(0.975);
   }
 
   @media (max-width: 540px) {

@@ -10,7 +10,6 @@
   import ExternalLink from 'lucide-svelte/icons/external-link';
   import Server from 'lucide-svelte/icons/server';
   import { store } from '$lib/store.svelte';
-  import ViewSwitcher from './ViewSwitcher.svelte';
 
   interface Props {
     onEditMilestone: () => void;
@@ -57,12 +56,7 @@
   }
 </script>
 
-<div class="workspace-view">
-  <div class="workspace-switcher">
-    <ViewSwitcher compact />
-  </div>
-
-  <section class="bento" aria-label="个人工作台">
+<section class="bento" aria-label="个人工作台">
   <!-- 卡片 1：项目封板里程碑 -->
   <article class="card card-milestone">
     <div class="card-head">
@@ -269,24 +263,9 @@
       </ul>
     {/if}
   </article>
-  </section>
-</div>
+</section>
 
 <style>
-  .workspace-view {
-    width: 100%;
-    max-width: 1060px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-  }
-
-  .workspace-switcher {
-    margin-bottom: 22px;
-    display: flex;
-    justify-content: center;
-  }
-
   .bento {
     width: 100%;
     max-width: 1060px;
@@ -598,8 +577,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background-color var(--dur-mid) var(--ease-out),
-      color var(--dur-mid) var(--ease-out);
+    transition: background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
+  }
+
+  .icon-action:active {
+    transform: scale(0.975);
   }
 
   .icon-action:hover {
@@ -733,8 +717,13 @@
     color: var(--fg-secondary);
     font-size: 0.71875rem;
     font-weight: 500;
-    transition: border-color var(--dur-mid) var(--ease-out),
-      color var(--dur-mid) var(--ease-out);
+    transition: border-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
+  }
+
+  .chip-link:active {
+    transform: scale(0.975);
   }
 
   .chip-link:hover {

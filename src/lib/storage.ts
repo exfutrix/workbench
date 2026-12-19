@@ -322,9 +322,9 @@ function hydrateState(raw: unknown): WorkbenchState {
         settingsSrc.activeView === 'workspace' ? 'workspace' : 'launcher',
       focusMode: Boolean(settingsSrc.focusMode),
       defaultEngine:
-        settingsSrc.defaultEngine === 'github' ||
-        settingsSrc.defaultEngine === 'bilibili' ||
-        settingsSrc.defaultEngine === 'local'
+        settingsSrc.defaultEngine === 'bing' ||
+        settingsSrc.defaultEngine === 'baidu' ||
+        settingsSrc.defaultEngine === 'duckduckgo'
           ? settingsSrc.defaultEngine
           : 'google',
       activeGroupId:

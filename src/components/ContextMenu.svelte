@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { popSoft } from '$lib/motion';
   import type { ContextMenuAction } from '$lib/types';
 
   interface Props {
@@ -47,6 +48,7 @@
       role="menu"
       style:left={`${posX}px`}
       style:top={`${posY}px`}
+      transition:popSoft={{ duration: 200, y: -4, scale: 0.97 }}
     >
       {#each actions as act (act.id)}
         {#if act.dividerBefore}
@@ -85,7 +87,6 @@
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-float);
-    animation: ctx-in 120ms var(--ease-out);
   }
 
   .ctx-item {
@@ -125,16 +126,5 @@
     height: 1px;
     margin: 4px 6px;
     background: var(--border-hairline);
-  }
-
-  @keyframes ctx-in {
-    from {
-      opacity: 0;
-      transform: scale(0.96);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1);
-    }
   }
 </style>

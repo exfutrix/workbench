@@ -6,6 +6,7 @@
     monitorForElements,
   } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
   import { combine } from '@atlaskit/pragmatic-drag-and-drop/combine';
+  import { popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { ContextMenuAction, Folder, Group, ShortcutItem } from '$lib/types';
   import AppBrandIcon from './AppBrandIcon.svelte';
@@ -51,6 +52,65 @@
   let orderedGroups = $derived(
     [...store.data.groups].sort((a, b) => a.order - b.order)
   );
+
+  let groupBarEl = $state<HTMLDivElement | null>(null);
+  let sliderStyle = $state({
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+    ready: false,
+    animated: false,
+  });
+
+  function measureActiveGroupPill() {
+    if (!groupBarEl) return;
+    const activeBtn = groupBarEl.querySelector<HTMLElement>('.group-pill.active');
+    if (!activeBtn) {
+      sliderStyle.ready = false;
+      return;
+    }
+    const nextLeft = activeBtn.offsetLeft;
+    const nextTop = activeBtn.offsetTop;
+    const nextWidth = activeBtn.offsetWidth;
+    const nextHeight = activeBtn.offsetHeight;
+    const wasReady = sliderStyle.ready;
+
+    sliderStyle.left = nextLeft;
+    sliderStyle.top = nextTop;
+    sliderStyle.width = nextWidth;
+    sliderStyle.height = nextHeight;
+    sliderStyle.ready = true;
+    if (!wasReady) {
+      requestAnimationFrame(() => {
+        sliderStyle.animated = true;
+      });
+    }
+  }
+
+  $effect(() => {
+    const _active = store.data.settings.activeGroupId;
+    const _count = orderedGroups.length;
+    const _el = groupBarEl;
+    if (!_el) return;
+    queueMicrotask(measureActiveGroupPill);
+  });
+
+  $effect(() => {
+    const el = groupBarEl;
+    if (!el || typeof window === 'undefined') return;
+    const onResize = () => measureActiveGroupPill();
+    window.addEventListener('resize', onResize);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(onResize);
+      ro.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', onResize);
+      ro?.disconnect();
+    };
+  });
 
   let visibleEntries = $derived.by<TopEntry[]>(() => {
     const active = store.data.settings.activeGroupId;
@@ -457,7 +517,16 @@
 <section class="launcher" aria-label="快捷方式启动墙">
   <span class="sr-only" aria-live="polite">{kbAnnouncement}</span>
 
-  <div class="group-bar" role="tablist" aria-label="分组筛选">
+  <div class="group-bar" role="tablist" aria-label="分组筛选" bind:this={groupBarEl}>
+    <span
+      class="group-slider"
+      class:animated={sliderStyle.animated}
+      style:transform={`translate3d(${sliderStyle.left}px, ${sliderStyle.top}px, 0)`}
+      style:width={`${sliderStyle.width}px`}
+      style:height={`${sliderStyle.height}px`}
+      style:opacity={sliderStyle.ready ? 1 : 0}
+      aria-hidden="true"
+    ></span>
     <button
       type="button"
       role="tab"
@@ -511,6 +580,7 @@
           class:drop-before={isTarget && hoverMode === 'before'}
           class:drop-after={isTarget && hoverMode === 'after'}
           class:drop-merge={isTarget && hoverMode === 'merge'}
+          in:popSoft={{ duration: 140, y: 0, scale: 0.96, opacityFrom: 0.35 }}
           use:entryDnD={{ kind: 'shortcut', id: item.id }}
           onclick={(e) => handleTileClick(e, item)}
           oncontextmenu={(e) => handleTileContext(e, item)}
@@ -547,6 +617,7 @@
           class:drop-before={isTarget && hoverMode === 'before'}
           class:drop-after={isTarget && hoverMode === 'after'}
           class:drop-merge={isTarget && hoverMode === 'merge'}
+          in:popSoft={{ duration: 140, y: 0, scale: 0.96, opacityFrom: 0.35 }}
           use:entryDnD={{ kind: 'folder', id: fld.id }}
           onclick={() => {
             if (kbPickKey === null) onOpenFolder(fld);
@@ -616,6 +687,7 @@
   }
 
   .group-bar {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -624,8 +696,28 @@
     margin-bottom: 24px;
   }
 
-  /* 分组切换高频动作：严格 0ms 无动画 */
+  .group-slider {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border-radius: var(--r-pill);
+    background: var(--bg-active-pill);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--shadow-pill);
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0;
+  }
+
+  .group-slider.animated {
+    transition: transform 240ms var(--ease-smooth),
+      width 240ms var(--ease-smooth),
+      opacity 160ms var(--ease-smooth);
+  }
+
   .group-pill {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -637,19 +729,22 @@
     color: var(--fg-secondary);
     font-size: 0.8125rem;
     font-weight: 500;
-    transition: none;
+    transition: color 200ms var(--ease-smooth),
+      background-color 180ms var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
   }
 
-  .group-pill:hover {
+  .group-pill:active {
+    transform: scale(0.975);
+  }
+
+  .group-pill:not(.active):hover {
     background: var(--list-row-hover);
     color: var(--fg-primary);
   }
 
   .group-pill.active {
-    background: var(--bg-active-pill);
     color: var(--fg-active-pill);
-    border-color: var(--card-border);
-    box-shadow: var(--shadow-pill);
   }
 
   .group-pill.is-drop-group {
@@ -705,7 +800,7 @@
   }
 
   .tile:active {
-    transform: scale(0.96);
+    transform: scale(0.975);
   }
 
   .tile.is-dragging {

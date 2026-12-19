@@ -29,7 +29,8 @@
   --dur-instant: 0ms;
   --dur-mid: 150ms;
   --dur-panel: 240ms;
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: var(--ease-smooth);
 
   /* 默认：晴空幻光（纯白无边框悬浮 + 冰川浅蓝/淡紫双态氛围光） */
   --bg-canvas: #f8fbff;
@@ -63,6 +64,7 @@
   --success-soft: oklch(0.455 0.115 155 / 0.11);
 
   --backdrop: rgba(15, 23, 42, 0.24);
+  --drawer-backdrop: rgba(15, 23, 42, 0.08);
   --spotlight-backdrop: rgba(244, 248, 255, 0.56);
   --toast-bg: #14181f;
   --toast-fg: #f8fbff;
@@ -207,6 +209,7 @@
   --success-soft: oklch(0.725 0.115 155 / 0.14);
 
   --backdrop: rgba(4, 6, 10, 0.64);
+  --drawer-backdrop: rgba(4, 6, 10, 0.42);
   --spotlight-backdrop: rgba(8, 10, 16, 0.52);
   --toast-bg: oklch(0.938 0.006 260);
   --toast-fg: oklch(0.165 0.008 262);
@@ -300,6 +303,7 @@
   --list-row-hover: rgba(255, 255, 255, 0.08);
   --bg-active-pill: rgba(255, 255, 255, 0.92);
   --fg-active-pill: #14181f;
+  --drawer-backdrop: rgba(4, 6, 10, 0.42);
   --spotlight-backdrop: rgba(8, 10, 16, 0.52);
 }
 
@@ -319,17 +323,6 @@
   }
 }
 
-/* View Transitions（旧视图快速淡出避免双层重影，总时长 <= 200ms） */
-::view-transition-old(root) {
-  animation-duration: 95ms;
-  animation-timing-function: ease-out;
-}
-
-::view-transition-new(root) {
-  animation-duration: 185ms;
-  animation-timing-function: var(--ease-out);
-}
-
 /* 无障碍动效降级 */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -339,10 +332,5 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  }
-
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation-duration: 0.01ms !important;
   }
 }

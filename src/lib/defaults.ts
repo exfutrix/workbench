@@ -1,4 +1,10 @@
-import type { BuiltinIconId, SearchEngineDef, ThemeId, WorkbenchState } from './types';
+import type {
+  BangEngineDef,
+  BuiltinIconId,
+  SearchEngineDef,
+  ThemeId,
+  WorkbenchState,
+} from './types';
 
 export interface PresetBrandSpec {
   builtinIcon: BuiltinIconId;
@@ -79,6 +85,33 @@ export function matchPresetBrandSpec(item: {
 export const SEARCH_ENGINES: SearchEngineDef[] = [
   {
     id: 'google',
+    name: 'Google',
+    shortLabel: 'Google',
+    urlTemplate: 'https://www.google.com/search?q=%s',
+  },
+  {
+    id: 'bing',
+    name: 'Bing',
+    shortLabel: 'Bing',
+    urlTemplate: 'https://www.bing.com/search?q=%s',
+  },
+  {
+    id: 'baidu',
+    name: '百度',
+    shortLabel: '百度',
+    urlTemplate: 'https://www.baidu.com/s?wd=%s',
+  },
+  {
+    id: 'duckduckgo',
+    name: 'DuckDuckGo',
+    shortLabel: 'DuckDuckGo',
+    urlTemplate: 'https://duckduckgo.com/?q=%s',
+  },
+];
+
+export const BANG_ENGINES: BangEngineDef[] = [
+  {
+    id: 'google',
     bang: 'g',
     name: 'Google',
     shortLabel: 'Google',
@@ -104,6 +137,7 @@ export const SEARCH_ENGINES: SearchEngineDef[] = [
     name: '仅搜站内',
     shortLabel: '站内',
     urlTemplate: '',
+    isLocalOnly: true,
   },
 ];
 

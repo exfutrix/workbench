@@ -1,5 +1,6 @@
 <script lang="ts">
   import X from 'lucide-svelte/icons/x';
+  import { fadeSoft, popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { Folder, Group } from '$lib/types';
 
@@ -45,6 +46,7 @@
   <div
     class="modal-backdrop"
     role="presentation"
+    transition:fadeSoft={{ duration: 220 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) onClose();
     }}
@@ -54,6 +56,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="group-modal-title"
+      transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <div class="modal-header">
         <h2 id="group-modal-title" class="modal-title">

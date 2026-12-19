@@ -188,31 +188,16 @@ class WorkbenchStore {
     this.persist(false);
   }
 
-  setActiveView(view: ViewLayer, withTransition = true): void {
+  setActiveView(view: ViewLayer, _withTransition = true): void {
     if (this.data.settings.activeView === view && !this.data.settings.focusMode) {
       return;
     }
-    const apply = () => {
-      this.data.settings.activeView = view;
-      if (view === 'workspace') {
-        this.data.settings.focusMode = false;
-      }
-      syncAppearanceSnapshot(this.data.settings);
-      this.persist(false);
-    };
-
-    const doc = document as Document & {
-      startViewTransition?: (cb: () => void) => unknown;
-    };
-    const reduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (withTransition && !reduced && typeof doc.startViewTransition === 'function') {
-      doc.startViewTransition(apply);
-    } else {
-      apply();
+    this.data.settings.activeView = view;
+    if (view === 'workspace') {
+      this.data.settings.focusMode = false;
     }
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
   }
 
   toggleFocusMode(force?: boolean): void {

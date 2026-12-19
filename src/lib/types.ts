@@ -3,7 +3,7 @@ export type IconSize = 'standard' | 'compact';
 export type ViewLayer = 'launcher' | 'workspace';
 export type IconMode = 'builtin' | 'auto' | 'cover' | 'badge';
 export type NormalizedIconMode = 'full-bleed' | 'framed' | 'badge';
-export type SearchEngineId = 'google' | 'github' | 'bilibili' | 'local';
+export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'duckduckgo';
 
 export type BuiltinIconId =
   | 'chatgpt'
@@ -132,10 +132,18 @@ export interface DailySnapshot {
 
 export interface SearchEngineDef {
   id: SearchEngineId;
+  name: string;
+  shortLabel: string;
+  urlTemplate: string;
+}
+
+export interface BangEngineDef {
+  id: string;
   bang: string;
   name: string;
   shortLabel: string;
   urlTemplate: string;
+  isLocalOnly?: boolean;
 }
 
 export type PaletteResultKind =

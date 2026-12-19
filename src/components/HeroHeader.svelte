@@ -2,12 +2,12 @@
   import Plus from 'lucide-svelte/icons/plus';
   import Flag from 'lucide-svelte/icons/flag';
   import X from 'lucide-svelte/icons/x';
+  import { popSoft } from '$lib/motion';
   import { searchPalette } from '$lib/search';
   import { executePaletteItem, loadAuthorizedOpenTabs } from '$lib/searchActions';
   import { store } from '$lib/store.svelte';
   import type { OpenTabInfo, PaletteItem } from '$lib/types';
   import SearchDropdownList from './SearchDropdownList.svelte';
-  import ViewSwitcher from './ViewSwitcher.svelte';
 
   interface Props {
     onEditMilestone: () => void;
@@ -210,17 +210,9 @@
 <svelte:window onpointerdown={handleWindowPointerDown} />
 
 <section class="hero" aria-label="时间与全局搜索">
-  <button
-    type="button"
-    class="clock-btn tabular"
-    onclick={() => store.toggleFocusMode()}
-    title={store.data.settings.focusMode ? '点击恢复启动页 (Z)' : '点击进入禅意专注态 (Z)'}
-  >
+  <div class="clock-display tabular" aria-label={`当前时间 ${timeText}`}>
     <span class="clock-time">{timeText}</span>
-    <span class="clock-cue" aria-hidden="true">
-      {store.data.settings.focusMode ? '点击返回启动页' : '点击进入专注态 · Z'}
-    </span>
-  </button>
+  </div>
 
   <div class="hero-date-row">
     <span class="meta-date">{dateText}</span>
@@ -305,7 +297,11 @@
     </div>
 
     {#if showDropdown}
-      <div class="inline-dropdown-anchor">
+      <div
+        class="inline-dropdown-anchor"
+        in:popSoft={{ duration: 220, y: -4, scale: 0.97 }}
+        out:popSoft={{ duration: 160, y: -4, scale: 0.98 }}
+      >
         <SearchDropdownList
           items={flatItems}
           {activeIndex}
@@ -317,12 +313,6 @@
       </div>
     {/if}
   </div>
-
-  {#if !store.data.settings.focusMode}
-    <div class="hero-switcher">
-      <ViewSwitcher />
-    </div>
-  {/if}
 </section>
 
 <style>
@@ -335,26 +325,13 @@
     text-align: center;
   }
 
-  .clock-btn {
-    position: relative;
+  .clock-display {
     display: inline-flex;
-    flex-direction: column;
     align-items: center;
-    border: none;
-    background: transparent;
-    padding: 4px 20px 18px;
-    border-radius: 20px;
+    justify-content: center;
+    padding: 4px 0 12px;
     color: var(--fg-primary);
-    transition: background-color var(--dur-mid) var(--ease-out),
-      transform 120ms var(--ease-out);
-  }
-
-  .clock-btn:hover {
-    background: var(--list-row-hover);
-  }
-
-  .clock-btn:active {
-    transform: scale(0.98);
+    user-select: none;
   }
 
   .clock-time {
@@ -364,24 +341,6 @@
     line-height: 1.02;
     letter-spacing: -0.04em;
     font-variant-numeric: tabular-nums;
-  }
-
-  .clock-cue {
-    position: absolute;
-    bottom: 4px;
-    left: 50%;
-    transform: translateX(-50%);
-    white-space: nowrap;
-    font-size: 0.7rem;
-    color: var(--fg-muted);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--dur-mid) var(--ease-out);
-  }
-
-  .clock-btn:hover .clock-cue,
-  .clock-btn:focus-visible .clock-cue {
-    opacity: 1;
   }
 
   .hero-date-row {
@@ -425,7 +384,7 @@
   }
 
   .milestone-pill:active {
-    transform: scale(0.96);
+    transform: scale(0.975);
   }
 
   .search-capsule-wrap {
@@ -479,7 +438,7 @@
   }
 
   .search-add-btn:active {
-    transform: scale(0.95);
+    transform: scale(0.975);
   }
 
   .active-badge {
@@ -527,13 +486,18 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background-color var(--dur-mid) var(--ease-out),
-      color var(--dur-mid) var(--ease-out);
+    transition: background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
   }
 
   .search-clear-btn:hover {
     background: var(--bg-subtle);
     color: var(--fg-primary);
+  }
+
+  .search-clear-btn:active {
+    transform: scale(0.975);
   }
 
   .search-keys {
@@ -555,12 +519,6 @@
     left: 0;
     right: 0;
     z-index: 130;
-  }
-
-  .hero-switcher {
-    margin-top: 20px;
-    display: flex;
-    justify-content: center;
   }
 
   @media (max-width: 540px) {

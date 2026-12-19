@@ -1,5 +1,6 @@
 <script lang="ts">
   import Cloud from 'lucide-svelte/icons/cloud';
+  import { fadeSoft, popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { SyncResolution } from '$lib/types';
 
@@ -22,6 +23,7 @@
   <div
     class="modal-backdrop"
     role="presentation"
+    transition:fadeSoft={{ duration: 220 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) onCancel();
     }}
@@ -31,6 +33,7 @@
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="conflict-title"
+      transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <div class="modal-header">
         <div class="conflict-head">

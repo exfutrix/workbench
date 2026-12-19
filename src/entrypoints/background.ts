@@ -226,7 +226,7 @@ export default defineBackground(() => {
 
         const fallback =
           SEARCH_ENGINES.find(
-            (e) => e.id === state.settings.defaultEngine && e.id !== 'local'
+            (e) => e.id === state.settings.defaultEngine
           ) ?? SEARCH_ENGINES[0];
         openOmniboxUrl(buildSearchUrl(fallback.urlTemplate, trimmed), disposition);
       })();

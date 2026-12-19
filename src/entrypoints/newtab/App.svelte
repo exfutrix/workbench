@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { fadeSoft, popSoft } from '$lib/motion';
   import { SYNC_IDLE_FLAG_KEY } from '$lib/storage';
   import { store } from '$lib/store.svelte';
   import type {
@@ -11,6 +12,7 @@
     ThemeId,
   } from '$lib/types';
   import TopBar from '../../components/TopBar.svelte';
+  import ViewSwitcher from '../../components/ViewSwitcher.svelte';
   import HeroHeader from '../../components/HeroHeader.svelte';
   import FocusLayer from '../../components/FocusLayer.svelte';
   import LauncherGrid from '../../components/LauncherGrid.svelte';
@@ -225,8 +227,14 @@
     }
   }
 
+  let currentMode = $derived<'focus' | 'workspace' | 'launcher'>(
+    store.data.settings.focusMode
+      ? 'focus'
+      : store.data.settings.activeView
+  );
+
   function isLauncherVisible(): boolean {
-    return store.data.settings.activeView !== 'workspace' || store.data.settings.focusMode;
+    return store.data.settings.activeView === 'launcher' && !store.data.settings.focusMode;
   }
 
   function handleGlobalKeydown(e: KeyboardEvent) {
@@ -361,86 +369,121 @@
   ></div>
 {/if}
 
+<!-- 独立视口右上角固定控制层：脱离一切带 transform 的容器，永不闪跳 -->
+<TopBar onOpenSettings={() => (settingsOpen = true)} />
+
 <div class="wb-shell">
-  <TopBar onOpenSettings={() => (settingsOpen = true)} />
-
-  <main
-    class="wb-main"
-    class:is-focus={store.data.settings.focusMode}
-    class:is-workspace={store.data.settings.activeView === 'workspace' &&
-      !store.data.settings.focusMode}
-  >
-    {#if store.data.settings.activeView === 'workspace' && !store.data.settings.focusMode}
-      <WorkspaceBento onEditMilestone={() => (milestoneOpen = true)} />
+  <!-- 全站唯一固定顶部居中切换器（无外框，切换时不销毁重建） -->
+  <header class="wb-top-nav">
+    {#if store.data.settings.focusMode}
+      <div
+        class="top-nav-slot focus-indicator"
+        in:fadeSoft={{ duration: 160, delay: 70 }}
+        out:fadeSoft={{ duration: 75 }}
+      >
+        禅意专注态 · 按 Esc 或 Z 返回
+      </div>
     {:else}
-      <HeroHeader
-        bind:this={heroRef}
-        onEditMilestone={() => (milestoneOpen = true)}
-        onAddShortcut={() => {
-          editingShortcut = null;
-          shortcutDefaultGroup =
-            store.data.settings.activeGroupId === 'all'
-              ? undefined
-              : store.data.settings.activeGroupId;
-          shortcutModalOpen = true;
-        }}
-        onRunCommand={handleRunCommand}
-      />
-
-      {#if store.data.settings.focusMode}
-        <FocusLayer />
-      {:else}
-        <LauncherGrid
-          onAddShortcut={(groupId) => {
-            editingShortcut = null;
-            shortcutDefaultGroup = groupId;
-            shortcutModalOpen = true;
-          }}
-          onEditShortcut={(item) => {
-            editingShortcut = item;
-            shortcutDefaultGroup = item.groupId;
-            shortcutModalOpen = true;
-          }}
-          onOpenFolder={(fld) => {
-            openFolderId = fld.id;
-          }}
-          onOpenContextMenu={(x, y, actions) => {
-            ctxState = { open: true, x, y, actions };
-          }}
-          onConfirmOpenGroup={(groupId, groupName, count) => {
-            confirmState = {
-              open: true,
-              title: '确认打开整组链接',
-              message: `分组「${groupName}」包含 ${count} 个链接（超过 8 条），确定一次性在新标签页中全部打开吗？`,
-              confirmLabel: `打开 ${count} 个`,
-              danger: false,
-              onConfirm: () => {
-                confirmState.open = false;
-                store.openGroupLinks(groupId);
-              },
-            };
-          }}
-          onRenameGroup={(grp) => {
-            groupModalMode = 'group';
-            editingGroup = grp;
-            editingFolder = null;
-            groupModalOpen = true;
-          }}
-          onCreateGroup={() => {
-            groupModalMode = 'group';
-            editingGroup = null;
-            editingFolder = null;
-            groupModalOpen = true;
-          }}
-          onRenameFolder={(fld) => {
-            groupModalMode = 'folder';
-            editingFolder = fld;
-            editingGroup = null;
-            groupModalOpen = true;
-          }}
-        />
-      {/if}
+      <div
+        class="top-nav-slot"
+        in:fadeSoft={{ duration: 160, delay: 70 }}
+        out:fadeSoft={{ duration: 75 }}
+      >
+        <ViewSwitcher />
+      </div>
     {/if}
+  </header>
+
+  <main class="wb-main">
+    <div class="view-stage">
+      {#if currentMode === 'workspace'}
+        <div
+          class="view-pane is-workspace-pane"
+          in:popSoft={{ duration: 180, delay: 70, y: 6, scale: 0.994 }}
+          out:fadeSoft={{ duration: 75 }}
+        >
+          <WorkspaceBento onEditMilestone={() => (milestoneOpen = true)} />
+        </div>
+      {:else if currentMode === 'focus'}
+        <div
+          class="view-pane is-focus-pane"
+          in:popSoft={{ duration: 220, delay: 70, y: 0, scale: 0.985 }}
+          out:fadeSoft={{ duration: 75 }}
+        >
+          <FocusLayer />
+        </div>
+      {:else}
+        <div
+          class="view-pane is-launcher-pane"
+          in:popSoft={{ duration: 180, delay: 70, y: 6, scale: 0.994 }}
+          out:fadeSoft={{ duration: 75 }}
+        >
+          <HeroHeader
+            bind:this={heroRef}
+            onEditMilestone={() => (milestoneOpen = true)}
+            onAddShortcut={() => {
+              editingShortcut = null;
+              shortcutDefaultGroup =
+                store.data.settings.activeGroupId === 'all'
+                  ? undefined
+                  : store.data.settings.activeGroupId;
+              shortcutModalOpen = true;
+            }}
+            onRunCommand={handleRunCommand}
+          />
+
+          <LauncherGrid
+            onAddShortcut={(groupId) => {
+              editingShortcut = null;
+              shortcutDefaultGroup = groupId;
+              shortcutModalOpen = true;
+            }}
+            onEditShortcut={(item) => {
+              editingShortcut = item;
+              shortcutDefaultGroup = item.groupId;
+              shortcutModalOpen = true;
+            }}
+            onOpenFolder={(fld) => {
+              openFolderId = fld.id;
+            }}
+            onOpenContextMenu={(x, y, actions) => {
+              ctxState = { open: true, x, y, actions };
+            }}
+            onConfirmOpenGroup={(groupId, groupName, count) => {
+              confirmState = {
+                open: true,
+                title: '确认打开整组链接',
+                message: `分组「${groupName}」包含 ${count} 个链接（超过 8 条），确定一次性在新标签页中全部打开吗？`,
+                confirmLabel: `打开 ${count} 个`,
+                danger: false,
+                onConfirm: () => {
+                  confirmState.open = false;
+                  store.openGroupLinks(groupId);
+                },
+              };
+            }}
+            onRenameGroup={(grp) => {
+              groupModalMode = 'group';
+              editingGroup = grp;
+              editingFolder = null;
+              groupModalOpen = true;
+            }}
+            onCreateGroup={() => {
+              groupModalMode = 'group';
+              editingGroup = null;
+              editingFolder = null;
+              groupModalOpen = true;
+            }}
+            onRenameFolder={(fld) => {
+              groupModalMode = 'folder';
+              editingFolder = fld;
+              editingGroup = null;
+              groupModalOpen = true;
+            }}
+          />
+        </div>
+      {/if}
+    </div>
   </main>
 </div>
 
@@ -517,7 +560,66 @@
 />
 
 {#if store.toast}
-  <div class="wb-toast" role="status" aria-live="polite">
-    {store.toast.text}
+  <div class="wb-toast-wrap" role="status" aria-live="polite">
+    <div
+      class="wb-toast"
+      transition:popSoft={{ duration: 220, y: 8, scale: 0.97 }}
+    >
+      {store.toast.text}
+    </div>
   </div>
 {/if}
+
+<style>
+  .wb-top-nav {
+    height: 36px;
+    width: 100%;
+    display: grid;
+    place-items: center;
+    position: relative;
+    z-index: 40;
+  }
+
+  .top-nav-slot {
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .focus-indicator {
+    font-size: 0.78125rem;
+    color: var(--fg-muted);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .view-stage {
+    width: 100%;
+    display: grid;
+    justify-items: center;
+    align-items: start;
+  }
+
+  .view-pane {
+    grid-area: 1 / 1;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .is-launcher-pane {
+    padding-top: clamp(14px, 4.5vh, 48px);
+  }
+
+  .is-workspace-pane {
+    padding-top: 10px;
+  }
+
+  .is-focus-pane {
+    min-height: calc(100vh - 120px);
+    justify-content: center;
+    padding-bottom: 8vh;
+  }
+</style>

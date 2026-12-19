@@ -13,9 +13,9 @@
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import { SEARCH_ENGINES, THEME_META } from '$lib/defaults';
+  import { fadeSoft, slideRight } from '$lib/motion';
   import { isExtensionEnvironment } from '$lib/storage';
   import { store } from '$lib/store.svelte';
-  import type { SearchEngineId } from '$lib/types';
 
   interface Props {
     open: boolean;
@@ -166,11 +166,18 @@
   <div
     class="drawer-backdrop"
     role="presentation"
+    transition:fadeSoft={{ duration: 240 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) onClose();
     }}
   >
-    <div class="drawer" role="dialog" aria-modal="true" aria-label="偏好设置">
+    <div
+      class="drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-label="偏好设置"
+      transition:slideRight={{ duration: 260, x: 28 }}
+    >
       <div class="drawer-head">
         <h2>偏好设置</h2>
         <button type="button" class="btn btn-ghost close-btn" onclick={onClose} aria-label="关闭设置">
@@ -311,21 +318,29 @@
             {/if}
           </section>
         {:else}
-          <!-- 默认搜索引擎 -->
+          <!-- 默认搜索引擎（4 等分胶囊点选） -->
           <section class="setting-sec">
             <h3>默认搜索引擎</h3>
-            <select
-              class="field-select full"
-              value={store.data.settings.defaultEngine}
-              onchange={(e) =>
-                store.setDefaultEngine(
-                  (e.currentTarget as HTMLSelectElement).value as SearchEngineId
-                )}
+            <div
+              class="segmented engine-segmented"
+              role="radiogroup"
+              aria-label="默认搜索引擎"
             >
-              {#each SEARCH_ENGINES.filter((e) => e.id !== 'local') as eng (eng.id)}
-                <option value={eng.id}>{eng.name}（Bang: {eng.bang} 空格）</option>
+              {#each SEARCH_ENGINES as eng (eng.id)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={store.data.settings.defaultEngine === eng.id}
+                  class:active={store.data.settings.defaultEngine === eng.id}
+                  onclick={() => store.setDefaultEngine(eng.id)}
+                >
+                  {eng.shortLabel}
+                </button>
               {/each}
-            </select>
+            </div>
+            <p class="engine-hint">
+              快捷前缀：<code>g</code> 搜 Google · <code>gh</code> 搜 GitHub · <code>b</code> 搜哔哩哔哩
+            </p>
           </section>
 
           <!-- Chrome 书签导入与 JSON 备份 -->
@@ -576,10 +591,10 @@
     position: fixed;
     inset: 0;
     z-index: 750;
-    background: var(--backdrop);
+    background: var(--drawer-backdrop);
+    backdrop-filter: blur(2px);
     display: flex;
     justify-content: flex-end;
-    animation: fade-in 180ms var(--ease-out);
   }
 
   .drawer {
@@ -590,7 +605,6 @@
     box-shadow: var(--shadow-float);
     display: flex;
     flex-direction: column;
-    animation: slide-in var(--dur-panel) var(--ease-out);
   }
 
   .drawer-head {
@@ -769,6 +783,29 @@
     box-shadow: var(--shadow-tile);
   }
 
+  .engine-segmented {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .engine-segmented button {
+    font-size: 0.75rem;
+    padding: 0 4px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .engine-hint {
+    margin: 8px 0 0;
+    font-size: 0.71875rem;
+    line-height: 1.45;
+    color: var(--fg-muted);
+  }
+
+  .engine-hint code {
+    font-family: var(--font-mono);
+    color: var(--fg-secondary);
+  }
+
   .full {
     width: 100%;
   }
@@ -903,6 +940,28 @@
 
   .reset-btn {
     width: 100%;
+    color: var(--danger);
+    background: transparent;
+    border-color: color-mix(in srgb, var(--danger) 28%, transparent);
+    box-shadow: none;
+  }
+
+  .reset-btn:hover {
+    background: var(--danger-soft);
+    border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+    color: var(--danger);
+  }
+
+  .reset-btn.btn-danger {
+    background: var(--danger);
+    border-color: transparent;
+    color: var(--accent-fg);
+  }
+
+  .reset-btn.btn-danger:hover {
+    background: var(--danger);
+    border-color: transparent;
+    color: var(--accent-fg);
   }
 
   .sync-sec {
@@ -962,16 +1021,5 @@
   .sync-status {
     font-size: 0.6875rem;
     color: var(--fg-muted);
-  }
-
-  @keyframes slide-in {
-    from {
-      transform: translateX(28px);
-      opacity: 0;
-    }
-    to {
-      transform: translateX(0);
-      opacity: 1;
-    }
   }
 </style>

@@ -35,7 +35,7 @@ body {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  transition: opacity 420ms var(--ease-out);
+  transition: opacity 520ms var(--ease-smooth);
 }
 
 /* Layer 1 启动页：冰川浅蓝径向光晕从底部与中下部柔和漫出 */
@@ -205,30 +205,25 @@ textarea {
 
 .wb-main {
   flex: 1;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  padding-top: clamp(24px, 6.5vh, 72px);
-}
-
-.wb-main.is-focus {
-  justify-content: center;
-  padding-top: 0;
-  padding-bottom: 10vh;
-}
-
-.wb-main.is-workspace {
-  padding-top: 6px;
+  padding-top: 18px;
 }
 
 /* Toast（反色克制提示，<= 240ms） */
-.wb-toast {
+.wb-toast-wrap {
   position: fixed;
   left: 50%;
   bottom: 28px;
   transform: translateX(-50%);
   z-index: 900;
+  pointer-events: none;
+}
+
+.wb-toast {
   padding: 9px 18px;
   border-radius: var(--r-pill);
   background: var(--toast-bg);
@@ -236,20 +231,7 @@ textarea {
   font-size: 0.8125rem;
   font-weight: 500;
   box-shadow: var(--shadow-float);
-  pointer-events: none;
   white-space: nowrap;
-  animation: toast-in var(--dur-panel) var(--ease-out);
-}
-
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 10px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
 }
 
 /* 通用按钮 */
@@ -267,9 +249,9 @@ textarea {
   font-size: 0.8125rem;
   font-weight: 500;
   box-shadow: var(--inset-top);
-  transition: background-color var(--dur-mid) var(--ease-out),
-    border-color var(--dur-mid) var(--ease-out),
-    transform 120ms var(--ease-out);
+  transition: background-color var(--dur-mid) var(--ease-smooth),
+    border-color var(--dur-mid) var(--ease-smooth),
+    transform 120ms var(--ease-smooth);
 }
 
 .btn:hover {
@@ -278,7 +260,7 @@ textarea {
 }
 
 .btn:active {
-  transform: scale(0.96);
+  transform: scale(0.975);
 }
 
 .btn-primary {
@@ -329,7 +311,6 @@ textarea {
   align-items: center;
   justify-content: center;
   padding: 24px 20px;
-  animation: fade-in 180ms var(--ease-out);
 }
 
 .modal-card {
@@ -345,7 +326,6 @@ textarea {
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-float);
   padding: 22px;
-  animation: modal-pop 200ms var(--ease-out);
 }
 
 .modal-header {
@@ -440,26 +420,6 @@ textarea {
   margin: 4px 0 0;
   font-size: 0.78125rem;
   color: var(--danger);
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes modal-pop {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 @media (max-width: 768px) {

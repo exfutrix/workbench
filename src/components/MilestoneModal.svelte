@@ -1,5 +1,6 @@
 <script lang="ts">
   import X from 'lucide-svelte/icons/x';
+  import { fadeSoft, popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
 
   interface Props {
@@ -30,6 +31,7 @@
   <div
     class="modal-backdrop"
     role="presentation"
+    transition:fadeSoft={{ duration: 220 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) onClose();
     }}
@@ -39,6 +41,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="milestone-modal-title"
+      transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <div class="modal-header">
         <h2 id="milestone-modal-title" class="modal-title">编辑里程碑倒计时</h2>

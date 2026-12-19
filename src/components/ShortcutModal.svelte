@@ -4,6 +4,7 @@
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import { BADGE_PALETTE } from '$lib/defaults';
+  import { fadeSoft, popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { IconMode, ShortcutItem } from '$lib/types';
 
@@ -85,6 +86,7 @@
   <div
     class="modal-backdrop"
     role="presentation"
+    transition:fadeSoft={{ duration: 220 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) onClose();
     }}
@@ -94,6 +96,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="shortcut-modal-title"
+      transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <div class="modal-header">
         <h2 id="shortcut-modal-title" class="modal-title">

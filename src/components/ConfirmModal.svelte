@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fadeSoft, popSoft } from '$lib/motion';
+
   interface Props {
     open: boolean;
     title: string;
@@ -24,6 +26,7 @@
   <div
     class="modal-backdrop"
     role="presentation"
+    transition:fadeSoft={{ duration: 220 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) onCancel();
     }}
@@ -33,6 +36,7 @@
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="confirm-title"
+      transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <h2 id="confirm-title" class="modal-title">{title}</h2>
       <p class="confirm-msg">{message}</p>
