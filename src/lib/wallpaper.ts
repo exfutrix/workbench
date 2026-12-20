@@ -86,23 +86,35 @@ function rgbToHue(r: number, g: number, b: number): { h: number; s: number; l: n
   return { h, s, l };
 }
 
-export function extractSafeAccentFromCanvas(canvas: HTMLCanvasElement): string | null {
+export function analyzeWallpaperFromCanvas(canvas: HTMLCanvasElement): {
+  accentColor: string | null;
+  avgLuma: number;
+  isLightImage: boolean;
+} {
   try {
     const sample = document.createElement('canvas');
     sample.width = 24;
     sample.height = 24;
     const sctx = sample.getContext('2d', { willReadFrequently: true });
-    if (!sctx) return null;
+    if (!sctx) return { accentColor: null, avgLuma: 0.25, isLightImage: false };
     sctx.drawImage(canvas, 0, 0, 24, 24);
     const { data } = sctx.getImageData(0, 0, 24, 24);
 
     const buckets = new Array<number>(12).fill(0);
     const hueSums = new Array<number>(12).fill(0);
     let totalWeight = 0;
+    let lumaSum = 0;
+    let lumaCount = 0;
 
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] < 200) continue;
-      const { h, s, l } = rgbToHue(data[i], data[i + 1], data[i + 2]);
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      // Rec. 709 相对亮度（0..1）
+      lumaSum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      lumaCount++;
+      const { h, s, l } = rgbToHue(r, g, b);
       if (s < 0.14 || l < 0.10 || l > 0.90) continue;
       const idx = Math.floor(h / 30) % 12;
       const w = s * (1 - Math.abs(l - 0.5));
@@ -111,23 +123,38 @@ export function extractSafeAccentFromCanvas(canvas: HTMLCanvasElement): string |
       totalWeight += w;
     }
 
-    if (totalWeight < 0.5) return null;
-    let bestIdx = 0;
-    for (let i = 1; i < 12; i++) {
-      if (buckets[i] > buckets[bestIdx]) bestIdx = i;
+    const avgLuma = lumaCount > 0 ? lumaSum / lumaCount : 0.25;
+    const isLightImage = avgLuma >= 0.58;
+
+    let accentColor: string | null = null;
+    if (totalWeight >= 0.5) {
+      let bestIdx = 0;
+      for (let i = 1; i < 12; i++) {
+        if (buckets[i] > buckets[bestIdx]) bestIdx = i;
+      }
+      const hue = Math.round((hueSums[bestIdx] / Math.max(0.001, buckets[bestIdx])) * 10) / 10;
+      accentColor = `oklch(0.740 0.105 ${hue})`;
     }
-    const hue = Math.round((hueSums[bestIdx] / Math.max(0.001, buckets[bestIdx])) * 10) / 10;
-    return `oklch(0.740 0.105 ${hue})`;
+    return { accentColor, avgLuma, isLightImage };
   } catch {
-    return null;
+    return { accentColor: null, avgLuma: 0.25, isLightImage: false };
   }
+}
+
+export function extractSafeAccentFromCanvas(canvas: HTMLCanvasElement): string | null {
+  return analyzeWallpaperFromCanvas(canvas).accentColor;
 }
 
 export async function processAndBakeWallpaper(
   file: File,
   _blur = 0,
   _dim = 18
-): Promise<{ ok: boolean; error?: string; accentColor?: string | null }> {
+): Promise<{
+  ok: boolean;
+  error?: string;
+  accentColor?: string | null;
+  isLightImage?: boolean;
+}> {
   if (!file.type.startsWith('image/')) {
     return { ok: false, error: '请选择图片文件（JPG / PNG / WebP）' };
   }
@@ -154,7 +181,7 @@ export async function processAndBakeWallpaper(
     ctx.drawImage(decoded.source, 0, 0, targetW, targetH);
     decoded.dispose();
 
-    const accentColor = extractSafeAccentFromCanvas(canvas);
+    const { accentColor, isLightImage } = analyzeWallpaperFromCanvas(canvas);
     const rawBlob = await canvasToBlob(canvas, 0.88);
     await clearWallpaperBlobs();
     const stored = await putWallpaperBlob({
@@ -166,7 +193,7 @@ export async function processAndBakeWallpaper(
       return { ok: false, error: '本地存储空间不足，壁纸保存失败' };
     }
 
-    return { ok: true, accentColor };
+    return { ok: true, accentColor, isLightImage };
   } catch {
     return { ok: false, error: '壁纸解码或保存失败，请换一张图片重试' };
   }

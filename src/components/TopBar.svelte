@@ -81,14 +81,29 @@
 
   :global(:root[data-wallpaper='on']) .icon-btn {
     color: var(--fg-on-wallpaper);
-    opacity: 0.78;
-    filter: drop-shadow(0 1px 4px rgba(8, 14, 28, 0.35));
+    opacity: 0.86;
+    background: rgba(10, 16, 30, 0.20);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-color: oklch(1 0 0 / 0.16);
   }
 
   :global(:root[data-wallpaper='on']) .icon-btn:hover,
   :global(:root[data-wallpaper='on']) .icon-btn:focus-visible {
     opacity: 1;
-    background: oklch(1 0 0 / 0.16);
+    background: rgba(10, 16, 30, 0.34);
+  }
+
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .icon-btn {
+    color: var(--fg-on-wallpaper);
+    background: oklch(1 0 0 / 0.42);
+    border-color: oklch(1 0 0 / 0.56);
+    box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.14);
+  }
+
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .icon-btn:hover,
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .icon-btn:focus-visible {
+    background: oklch(1 0 0 / 0.68);
   }
 
   @media (max-width: 540px) {

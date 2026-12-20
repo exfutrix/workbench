@@ -21,7 +21,6 @@ body {
   margin: 0;
   min-height: 100vh;
   background: var(--bg-canvas-layer);
-  background-attachment: fixed;
   color: var(--fg-primary);
   overflow-x: clip;
   font-size: 0.875rem;
@@ -70,11 +69,11 @@ body {
   --glass-shadow-hover: var(--glass-specular-hover), 0 1px 3px rgba(8, 14, 28, 0.18), 0 8px 20px -4px rgba(8, 14, 28, 0.18), 0 26px 54px -14px rgba(8, 14, 28, 0.30);
 }
 
-/* 有壁纸态 · 深色高透液态玻璃 */
+/* 有壁纸态 · 深色高透液态玻璃（补微弱冷亮底托提升分层） */
 :root[data-theme='dark'][data-wallpaper='on'] {
-  --glass-bg: oklch(0.16 0.015 255 / 0.42);
-  --glass-bg-hover: oklch(0.20 0.016 255 / 0.54);
-  --glass-blur: blur(22px) saturate(1.6) brightness(0.95);
+  --glass-bg: oklch(0.22 0.018 258 / 0.56);
+  --glass-bg-hover: oklch(0.26 0.018 258 / 0.66);
+  --glass-blur: blur(22px) saturate(1.6) brightness(0.96);
   --glass-pill-blur: var(--glass-blur) url(#wb-liquid-refract);
   --glass-border: 1px solid oklch(1 0 0 / 0.18);
   --glass-border-hover: 1px solid oklch(1 0 0 / 0.30);
@@ -257,7 +256,6 @@ textarea {
   transition:
     filter 120ms linear,
     transform 120ms linear;
-  will-change: transform, filter;
 }
 
 .wb-wallpaper-scrim {
@@ -312,6 +310,14 @@ textarea {
   font-weight: 500;
   box-shadow: var(--shadow-float);
   white-space: nowrap;
+}
+
+:root[data-theme='dark'] .wb-toast {
+  background: oklch(0.20 0.016 258 / 0.84);
+  color: oklch(0.965 0.004 250);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid oklch(1 0 0 / 0.14);
 }
 
 /* 通用按钮 */

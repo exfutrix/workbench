@@ -101,6 +101,7 @@ export interface WallpaperSettings {
   dim: number;
   updatedAt: number | null;
   accentColor?: string | null;
+  isLightImage?: boolean;
 }
 
 export interface CachedIconRecord {

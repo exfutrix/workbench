@@ -11,6 +11,7 @@
   import Pencil from 'lucide-svelte/icons/pencil';
   import ArrowUpRight from 'lucide-svelte/icons/arrow-up-right';
   import RefreshCw from 'lucide-svelte/icons/refresh-cw';
+  import Terminal from 'lucide-svelte/icons/terminal';
   import X from 'lucide-svelte/icons/x';
   import AppBrandIcon from './AppBrandIcon.svelte';
   import {
@@ -505,6 +506,7 @@
             type="button"
             class="mini-action-btn"
             onclick={() => store.sendTodosToObsidian()}
+            disabled={store.data.todos.length === 0}
             title="通过 obsidian://advanced-uri 追加到日记"
             aria-label="发送至 Obsidian"
           >
@@ -551,7 +553,17 @@
 
       <ul class="todo-list">
         {#if store.data.todos.length === 0}
-          <li class="empty-hint">暂无待办，点右上角 + 记下一件最重要的事。</li>
+          <li class="empty-state">
+            <span class="empty-state-text">暂无待办，记下一件今天最重要的事</span>
+            <button
+              type="button"
+              class="mini-action-btn empty-state-btn"
+              onclick={toggleTodoComposer}
+            >
+              <Plus size={12} strokeWidth={2} />
+              <span>新建待办</span>
+            </button>
+          </li>
         {:else}
           {#each store.data.todos as todo (todo.id)}
             <li class="todo-item" class:done={todo.done}>
@@ -632,7 +644,29 @@
   <!-- 右栏：整列高频命令与 Prompt 片段库 -->
   <div class="bento-col bento-col-right">
     <article class="card card-snippets">
-      <div class="card-head">
+      <div class="card-head compact-head">
+        <div class="card-title-row">
+          <Terminal size={13} strokeWidth={1.85} />
+          <h2>命令与片段</h2>
+          <span class="count-pill mono">{filteredSnippets.length}</span>
+        </div>
+        <button
+          type="button"
+          class="mini-icon-btn"
+          class:is-open={snippetComposerOpen}
+          onclick={openNewSnippetComposer}
+          aria-label="新增片段"
+          aria-expanded={snippetComposerOpen}
+          title={snippetComposerOpen ? '收起表单 (Esc)' : '新增片段'}
+        >
+          {#if snippetComposerOpen}
+            <X size={14} strokeWidth={1.9} />
+          {:else}
+            <Plus size={14} strokeWidth={2} />
+          {/if}
+        </button>
+      </div>
+      <div class="snippet-filter-row">
         <div class="snippet-filter" role="tablist" aria-label="片段分类筛选">
           {#each [
             { id: 'all', label: '全部' },
@@ -651,21 +685,6 @@
             </button>
           {/each}
         </div>
-        <button
-          type="button"
-          class="mini-icon-btn"
-          class:is-open={snippetComposerOpen}
-          onclick={openNewSnippetComposer}
-          aria-label="新增片段"
-          aria-expanded={snippetComposerOpen}
-          title={snippetComposerOpen ? '收起表单 (Esc)' : '新增片段'}
-        >
-          {#if snippetComposerOpen}
-            <X size={14} strokeWidth={1.9} />
-          {:else}
-            <Plus size={14} strokeWidth={2} />
-          {/if}
-        </button>
       </div>
 
       {#if snippetComposerOpen}
@@ -1421,8 +1440,18 @@
 
   .service-status-dot.is-up {
     background: oklch(0.68 0.16 154);
-    box-shadow: 0 0 0 2px oklch(0.68 0.16 154 / 0.22);
+  }
+
+  .service-status-dot.is-up::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    background: oklch(0.68 0.16 154 / 0.38);
+    transform: scale(0.75);
+    opacity: 0.7;
     animation: status-breathe 2.4s ease-in-out infinite;
+    pointer-events: none;
   }
 
   .service-status-dot.is-down {
@@ -1433,12 +1462,12 @@
   @keyframes status-breathe {
     0%,
     100% {
-      opacity: 1;
-      box-shadow: 0 0 0 2px oklch(0.68 0.16 154 / 0.24);
+      transform: scale(0.75);
+      opacity: 0.65;
     }
     50% {
-      opacity: 0.65;
-      box-shadow: 0 0 0 4px oklch(0.68 0.16 154 / 0.06);
+      transform: scale(1.45);
+      opacity: 0;
     }
   }
 
@@ -1695,10 +1724,15 @@
   }
 
   :global(:root[data-theme='dark']) .scratchpad-input {
-    background: transparent;
-    border-color: transparent;
-    box-shadow: none;
-    padding: 2px 0;
+    background: oklch(1 0 0 / 0.045);
+    border-color: oklch(1 0 0 / 0.08);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+    padding: 10px 12px;
+  }
+
+  :global(:root[data-theme='dark']) .scratchpad-input:focus {
+    background: oklch(1 0 0 / 0.075);
+    border-color: color-mix(in oklch, var(--accent) 42%, oklch(1 0 0 / 0.14));
   }
 
   .scratchpad-input::placeholder {
@@ -2039,6 +2073,30 @@
     text-align: center;
     color: var(--fg-muted);
     font-size: 0.78125rem;
+  }
+
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 24px 12px;
+    text-align: center;
+  }
+
+  .empty-state-text {
+    color: var(--fg-muted);
+    font-size: 0.78125rem;
+  }
+
+  .empty-state-btn {
+    color: var(--fg-primary);
+  }
+
+  .snippet-filter-row {
+    margin-bottom: 10px;
+    flex-shrink: 0;
   }
 
   /* 响应式：平板 2 栏，移动端 1 栏 */

@@ -270,7 +270,7 @@
         {#if activeTab === 'basic'}
           <!-- 4 套 OKLCH 主题 -->
           <section class="setting-sec">
-            <h3>视觉主题（OKLCH）</h3>
+            <h3>视觉主题</h3>
             <div class="theme-grid">
               {#each THEME_META as t (t.id)}
                 <button
@@ -358,7 +358,7 @@
               {#if store.wallpaperUrl || store.data.settings.wallpaper.enabled}
                 <button
                   type="button"
-                  class="btn btn-ghost"
+                  class="btn wp-clear-btn"
                   onclick={() => void store.removeWallpaper()}
                 >
                   <Trash2 size={14} strokeWidth={1.75} />
@@ -766,13 +766,22 @@
   }
 
   .drawer {
-    width: min(396px, 100vw);
-    height: 100%;
-    background: var(--bg-elevated);
-    border-left: 1px solid var(--border-strong);
+    width: min(396px, calc(100vw - 16px));
+    height: calc(100% - 20px);
+    margin: 10px 10px 10px 0;
+    border-radius: 20px;
+    background: color-mix(in oklch, var(--bg-elevated) 92%, transparent);
+    backdrop-filter: blur(24px) saturate(1.4);
+    -webkit-backdrop-filter: blur(24px) saturate(1.4);
+    border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-float);
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+  }
+
+  .wp-clear-btn {
+    color: var(--fg-secondary);
   }
 
   .drawer-head {

@@ -300,6 +300,7 @@
 }
 
 :root[data-wallpaper='on'][data-theme='dark'] {
+  --bg-wallpaper-fallback: #14171f;
   --bg-canvas: #14171f;
   --bg-canvas-layer: #14171f;
   --fg-primary: oklch(0.96 0.005 250);
@@ -309,7 +310,7 @@
   --fg-on-wallpaper: oklch(0.99 0.004 250);
   --fg-on-wallpaper-sub: oklch(0.95 0.006 250 / 0.92);
   --wallpaper-text-shadow: 0 1px 12px rgba(0, 0, 0, 0.65), 0 1px 3px rgba(0, 0, 0, 0.48);
-  --bg-surface: oklch(0.16 0.015 255 / 0.42);
+  --bg-surface: oklch(0.22 0.018 258 / 0.56);
   --bg-elevated: oklch(0.18 0.012 260 / 0.94);
   --bg-subtle: rgba(255, 255, 255, 0.14);
   --bg-hover: rgba(255, 255, 255, 0.20);
@@ -318,9 +319,19 @@
   --card-border: rgba(255, 255, 255, 0.18);
   --list-divider: rgba(255, 255, 255, 0.12);
   --list-row-hover: rgba(255, 255, 255, 0.09);
-  --bg-active-pill: oklch(0.16 0.015 255 / 0.42);
+  --bg-active-pill: oklch(0.22 0.018 258 / 0.56);
+  --toast-bg: oklch(0.20 0.016 258 / 0.84);
+  --toast-fg: oklch(0.965 0.004 250);
   --drawer-backdrop: rgba(4, 6, 10, 0.42);
   --spotlight-backdrop: rgba(8, 10, 16, 0.52);
+}
+
+/* 极亮壁纸极性自适应：深炭黑字 + 柔和浅白光晕，消灭黑白混排与泥泞黑晕 */
+:root[data-wallpaper='on'][data-wallpaper-tone='light'] {
+  --bg-wallpaper-fallback: #e4ebf3;
+  --fg-on-wallpaper: oklch(0.15 0.018 250);
+  --fg-on-wallpaper-sub: oklch(0.24 0.022 248 / 0.88);
+  --wallpaper-text-shadow: 0 1px 10px rgba(255, 255, 255, 0.72), 0 0 2px rgba(255, 255, 255, 0.55);
 }
 
 /* 渐进增强原生超椭圆 Squircle */

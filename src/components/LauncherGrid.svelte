@@ -916,11 +916,18 @@
       opacity 160ms var(--ease-smooth);
   }
 
-  :global(:root[data-theme='atmosphere']) .group-slider,
-  :global(:root[data-wallpaper='on']) .group-slider {
+  :global(:root[data-theme='atmosphere']) .group-slider {
     background: var(--glass-bg);
     backdrop-filter: var(--glass-pill-blur);
     -webkit-backdrop-filter: var(--glass-pill-blur);
+    border: var(--glass-border);
+    box-shadow: var(--glass-pill-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']) .group-slider {
+    background: var(--glass-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border: var(--glass-border);
     box-shadow: var(--glass-pill-shadow);
   }
@@ -931,6 +938,11 @@
     background: rgba(8, 14, 28, 0.22);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+  }
+
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .group-bar {
+    background: oklch(1 0 0 / 0.36);
+    border: 1px solid oklch(1 0 0 / 0.48);
   }
 
   :global(:root[data-wallpaper='on']) .group-pill:not(.active) {

@@ -801,6 +801,11 @@
     white-space: nowrap;
   }
 
+  :global(:root[data-wallpaper='on']) .focus-indicator {
+    color: var(--fg-on-wallpaper-sub);
+    text-shadow: var(--wallpaper-text-shadow);
+  }
+
   .view-stage {
     width: 100%;
     display: grid;

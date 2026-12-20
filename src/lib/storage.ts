@@ -258,6 +258,7 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
     const activeView: ViewLayer =
       settings.activeView === 'workspace' ? 'workspace' : 'launcher';
     const wallpaperEnabled = Boolean(settings.wallpaper?.enabled);
+    const wallpaperIsLight = Boolean(settings.wallpaper?.isLightImage);
     const wallpaperAccent =
       typeof settings.wallpaper?.accentColor === 'string' &&
       SAFE_OKLCH_RE.test(settings.wallpaper.accentColor.trim())
@@ -271,6 +272,7 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
       activeView,
       focusMode: Boolean(settings.focusMode),
       wallpaperEnabled,
+      wallpaperIsLight,
       wallpaperAccent,
     };
     localStorage.setItem(APPEARANCE_KEY, JSON.stringify(snapshot));
@@ -290,8 +292,10 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
     }
     if (applyWallpaper) {
       root.setAttribute('data-wallpaper', 'on');
+      root.setAttribute('data-wallpaper-tone', wallpaperIsLight ? 'light' : 'dark');
     } else {
       root.removeAttribute('data-wallpaper');
+      root.removeAttribute('data-wallpaper-tone');
     }
     const bgMap: Record<ThemeId, string> = {
       atmosphere: '#f5f8fc',
@@ -299,7 +303,13 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
       dark: '#0e1014',
       apple: '#f4f5f7',
     };
-    root.style.backgroundColor = bgMap[theme];
+    root.style.backgroundColor = applyWallpaper
+      ? wallpaperIsLight
+        ? '#e4ebf3'
+        : theme === 'dark'
+          ? '#14171f'
+          : '#1e2636'
+      : bgMap[theme];
     root.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
     updateThemeColorMeta(resolveThemeColor(theme, activeView, applyWallpaper));
     applyWallpaperAccent(applyWallpaper, wallpaperAccent);
@@ -494,6 +504,7 @@ function hydrateState(raw: unknown): WorkbenchState {
           SAFE_OKLCH_RE.test(settingsSrc.wallpaper.accentColor.trim())
             ? settingsSrc.wallpaper.accentColor.trim()
             : null,
+        isLightImage: Boolean(settingsSrc.wallpaper?.isLightImage),
       },
       servicePanelCollapsed: Boolean(settingsSrc.servicePanelCollapsed),
       customCss:

@@ -911,6 +911,7 @@ class WorkbenchStore {
     this.wallpaperUrl = loadedUrl;
     this.data.settings.wallpaper.enabled = true;
     this.data.settings.wallpaper.accentColor = res.accentColor ?? null;
+    this.data.settings.wallpaper.isLightImage = Boolean(res.isLightImage);
     this.data.settings.wallpaper.updatedAt = Date.now();
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
@@ -950,6 +951,7 @@ class WorkbenchStore {
     await wpMod.clearWallpaper();
     this.data.settings.wallpaper.enabled = false;
     this.data.settings.wallpaper.accentColor = null;
+    this.data.settings.wallpaper.isLightImage = false;
     this.data.settings.wallpaper.updatedAt = null;
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
