@@ -1,4 +1,3 @@
-import PinyinMatch from 'pinyin-match';
 import { BANG_ENGINES, SEARCH_ENGINES, THEME_META } from './defaults';
 import { evaluateMath } from './math';
 import { isSafeUrl } from './storage';
@@ -96,23 +95,43 @@ export function computeFrecency(
   return score;
 }
 
-function safePinyinMatch(text: string, query: string): boolean {
-  if (!text || !query) return false;
-  try {
-    const mod = PinyinMatch as unknown as {
-      match?: (input: string, keys: string) => [number, number] | false;
-      default?: {
-        match?: (input: string, keys: string) => [number, number] | false;
+type PinyinMatchFn = (input: string, keys: string) => [number, number] | false;
+let pinyinMatchFn: PinyinMatchFn | null = null;
+let pinyinLoadPromise: Promise<boolean> | null = null;
+
+export function isPinyinReady(): boolean {
+  return pinyinMatchFn !== null;
+}
+
+export function ensurePinyinMatcher(): Promise<boolean> {
+  if (pinyinMatchFn) return Promise.resolve(true);
+  if (pinyinLoadPromise) return pinyinLoadPromise;
+  pinyinLoadPromise = import('pinyin-match')
+    .then((raw) => {
+      const mod = raw as unknown as {
+        match?: PinyinMatchFn;
+        default?: { match?: PinyinMatchFn };
       };
-    };
-    const fn =
-      typeof mod.match === 'function'
-        ? mod.match.bind(mod)
-        : typeof mod.default?.match === 'function'
-          ? mod.default.match.bind(mod.default)
-          : null;
-    if (!fn) return false;
-    return fn(text, query) !== false;
+      const fn =
+        typeof mod.match === 'function'
+          ? mod.match.bind(mod)
+          : typeof mod.default?.match === 'function'
+            ? mod.default.match.bind(mod.default)
+            : null;
+      pinyinMatchFn = fn;
+      return fn !== null;
+    })
+    .catch(() => {
+      pinyinLoadPromise = null;
+      return false;
+    });
+  return pinyinLoadPromise;
+}
+
+function safePinyinMatch(text: string, query: string): boolean {
+  if (!text || !query || !pinyinMatchFn) return false;
+  try {
+    return pinyinMatchFn(text, query) !== false;
   } catch {
     return false;
   }

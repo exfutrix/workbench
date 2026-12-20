@@ -14,6 +14,7 @@
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import { SEARCH_ENGINES, THEME_META } from '$lib/defaults';
   import { fadeSoft, slideRight } from '$lib/motion';
+  import { focusTrap } from '$lib/focusTrap';
   import { isExtensionEnvironment } from '$lib/storage';
   import { store } from '$lib/store.svelte';
 
@@ -117,10 +118,29 @@
   });
 
   $effect(() => {
-    if (open && activeTab === 'full' && !syncLoaded) {
-      void loadSyncFieldsLazy();
+    if (open && activeTab === 'full') {
+      if (!syncLoaded) void loadSyncFieldsLazy();
       void loadTeleportStatusLazy();
     }
+  });
+
+  $effect(() => {
+    if (!open || typeof chrome === 'undefined' || !chrome.permissions) return;
+    const onPermChange = () => {
+      void loadTeleportStatusLazy();
+    };
+    type PermEventLike = {
+      addListener?: (cb: () => void) => void;
+      removeListener?: (cb: () => void) => void;
+    };
+    const onAdded = chrome.permissions.onAdded as unknown as PermEventLike | undefined;
+    const onRemoved = chrome.permissions.onRemoved as unknown as PermEventLike | undefined;
+    onAdded?.addListener?.(onPermChange);
+    onRemoved?.addListener?.(onPermChange);
+    return () => {
+      onAdded?.removeListener?.(onPermChange);
+      onRemoved?.removeListener?.(onPermChange);
+    };
   });
 
   function formatSyncTime(ts: number | null): string {
@@ -214,6 +234,7 @@
       role="dialog"
       aria-modal="true"
       aria-label="偏好设置"
+      use:focusTrap
       transition:slideRight={{ duration: 260, x: 28 }}
     >
       <div class="drawer-head">

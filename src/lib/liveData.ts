@@ -15,10 +15,18 @@ export interface GithubActivitySummary {
   updatedAt: number;
 }
 
-const GH_CACHE_PREFIX = 'workbench_gh_activity_v1:';
+const GH_CACHE_KEY = 'workbench_gh_activity_v2';
 const GH_CACHE_TTL_MS = 30 * 60 * 1000;
+const GH_ERROR_COOLDOWN_MS = 15 * 60 * 1000;
+const GH_USERNAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 const PROBE_TIMEOUT_MS = 1500;
 const PROBE_CONCURRENCY = 3;
+
+interface StoredGithubCache {
+  username: string;
+  summary: GithubActivitySummary | null;
+  cooldownUntil?: number;
+}
 
 export function isLocalServiceUrl(rawUrl?: string): boolean {
   if (!rawUrl) return false;
@@ -39,7 +47,7 @@ export function isLocalServiceUrl(rawUrl?: string): boolean {
     if (ipv4) {
       const a = Number(ipv4[1]);
       const b = Number(ipv4[2]);
-      if (a === 10) return true;
+      if (a === 127 || a === 10) return true;
       if (a === 192 && b === 168) return true;
       if (a === 172 && b >= 16 && b <= 31) return true;
     }
@@ -114,31 +122,69 @@ function localIsoDay(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-function readGithubCache(username: string): GithubActivitySummary | null {
+function isValidSummary(
+  parsed: unknown,
+  expectedUser: string
+): parsed is GithubActivitySummary {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const s = parsed as GithubActivitySummary;
+  if (
+    typeof s.username !== 'string' ||
+    s.username.toLowerCase() !== expectedUser.toLowerCase() ||
+    typeof s.updatedAt !== 'number' ||
+    s.updatedAt > Date.now() + 60_000 ||
+    !Array.isArray(s.days) ||
+    s.days.length !== 14
+  ) {
+    return false;
+  }
+  const today = localIsoDay(new Date());
+  if (s.days[13]?.date !== today) return false;
+  const seen = new Set<string>();
+  for (const d of s.days) {
+    if (
+      !d ||
+      typeof d.date !== 'string' ||
+      seen.has(d.date) ||
+      typeof d.count !== 'number' ||
+      ![0, 1, 2, 3, 4].includes(d.level)
+    ) {
+      return false;
+    }
+    seen.add(d.date);
+  }
+  return true;
+}
+
+function readGithubCache(username: string): StoredGithubCache | null {
   try {
-    const raw = localStorage.getItem(`${GH_CACHE_PREFIX}${username.toLowerCase()}`);
+    const raw = localStorage.getItem(GH_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as GithubActivitySummary;
+    const parsed = JSON.parse(raw) as StoredGithubCache;
     if (
       !parsed ||
-      !Array.isArray(parsed.days) ||
-      parsed.days.length !== 14 ||
-      typeof parsed.updatedAt !== 'number'
+      typeof parsed.username !== 'string' ||
+      parsed.username.toLowerCase() !== username.toLowerCase()
     ) {
       return null;
     }
-    return parsed;
+    return {
+      username: parsed.username,
+      summary: isValidSummary(parsed.summary, username) ? parsed.summary : null,
+      cooldownUntil:
+        typeof parsed.cooldownUntil === 'number' &&
+        parsed.cooldownUntil <= Date.now() + GH_ERROR_COOLDOWN_MS * 2
+          ? parsed.cooldownUntil
+          : undefined,
+    };
   } catch {
     return null;
   }
 }
 
-function writeGithubCache(summary: GithubActivitySummary): void {
+function writeGithubCache(record: StoredGithubCache): void {
   try {
-    localStorage.setItem(
-      `${GH_CACHE_PREFIX}${summary.username.toLowerCase()}`,
-      JSON.stringify(summary)
-    );
+    localStorage.setItem(GH_CACHE_KEY, JSON.stringify(record));
   } catch {
     // 忽略配额或隐私模式限制
   }
@@ -158,10 +204,18 @@ export async function fetchGithub14DayActivity(
   outerSignal?: AbortSignal
 ): Promise<GithubActivitySummary | null> {
   const username = rawUsername.trim().replace(/^@/, '').slice(0, 39);
-  if (!username) return null;
+  if (!username || !GH_USERNAME_RE.test(username)) return null;
 
-  const cached = readGithubCache(username);
-  if (cached && Date.now() - cached.updatedAt < GH_CACHE_TTL_MS) {
+  const cacheRec = readGithubCache(username);
+  const cached = cacheRec?.summary ?? null;
+  const nowMs = Date.now();
+  if (cached && nowMs - cached.updatedAt < GH_CACHE_TTL_MS) {
+    return cached;
+  }
+  if (cacheRec?.cooldownUntil && nowMs < cacheRec.cooldownUntil) {
+    return cached;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return cached;
   }
 
@@ -187,6 +241,13 @@ export async function fetchGithub14DayActivity(
       }
     );
     if (!res.ok) {
+      if (res.status === 403 || res.status === 404 || res.status === 429) {
+        writeGithubCache({
+          username,
+          summary: cached,
+          cooldownUntil: Date.now() + GH_ERROR_COOLDOWN_MS,
+        });
+      }
       return cached;
     }
     const events = (await res.json()) as GithubPublicEvent[];
@@ -245,7 +306,7 @@ export async function fetchGithub14DayActivity(
       days,
       updatedAt: Date.now(),
     };
-    writeGithubCache(summary);
+    writeGithubCache({ username, summary });
     return summary;
   } catch {
     return cached;

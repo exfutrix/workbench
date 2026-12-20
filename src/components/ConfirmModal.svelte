@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fadeSoft, popSoft } from '$lib/motion';
+  import { focusTrap } from '$lib/focusTrap';
 
   interface Props {
     open: boolean;
@@ -36,6 +37,7 @@
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="confirm-title"
+      use:focusTrap
       transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <h2 id="confirm-title" class="modal-title">{title}</h2>

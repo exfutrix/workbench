@@ -297,7 +297,10 @@ export async function decryptSyncPayload(
   const iv = base64ToBytes(envelope.iv);
   const ciphertext = base64ToBytes(envelope.ciphertext);
   const iterations =
-    typeof envelope.iter === 'number' && envelope.iter >= 10_000
+    typeof envelope.iter === 'number' &&
+    Number.isInteger(envelope.iter) &&
+    envelope.iter >= 10_000 &&
+    envelope.iter <= 600_000
       ? envelope.iter
       : PBKDF2_ITERATIONS;
 

@@ -60,6 +60,11 @@
   let isBadge = $derived(iconMode === 'badge');
 
   $effect(() => {
+    const _u = url;
+    faviconFailed = false;
+  });
+
+  $effect(() => {
     const key = iconCacheKey;
     if (!key || isBuiltin || isBadge) {
       cachedUrl = null;

@@ -1,15 +1,18 @@
 <script lang="ts">
   import Plus from 'lucide-svelte/icons/plus';
-  import {
-    draggable,
-    dropTargetForElements,
-    monitorForElements,
-  } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
-  import { combine } from '@atlaskit/pragmatic-drag-and-drop/combine';
   import { popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { ContextMenuAction, Folder, Group, ShortcutItem } from '$lib/types';
   import AppBrandIcon from './AppBrandIcon.svelte';
+
+  type DndAdapter = typeof import('@atlaskit/pragmatic-drag-and-drop/element/adapter');
+  type DndCombine = typeof import('@atlaskit/pragmatic-drag-and-drop/combine');
+  interface DndBundle {
+    draggable: DndAdapter['draggable'];
+    dropTargetForElements: DndAdapter['dropTargetForElements'];
+    monitorForElements: DndAdapter['monitorForElements'];
+    combine: DndCombine['combine'];
+  }
 
   type TopEntry =
     | { kind: 'shortcut'; id: string; order: number; groupId: string; data: ShortcutItem }
@@ -49,10 +52,78 @@
   let dwellTimer: ReturnType<typeof setTimeout> | null = null;
   let dwellTargetKey: string | null = null;
 
+  let dndMod = $state<DndBundle | null>(null);
+  let dndLoading: Promise<void> | null = null;
+
+  function ensureDnd(): void {
+    if (dndMod || dndLoading) return;
+    dndLoading = Promise.all([
+      import('@atlaskit/pragmatic-drag-and-drop/element/adapter'),
+      import('@atlaskit/pragmatic-drag-and-drop/combine'),
+    ])
+      .then(([adapter, comb]) => {
+        dndMod = {
+          draggable: adapter.draggable,
+          dropTargetForElements: adapter.dropTargetForElements,
+          monitorForElements: adapter.monitorForElements,
+          combine: comb.combine,
+        };
+      })
+      .catch(() => {
+        dndLoading = null;
+      });
+  }
+
+  $effect(() => {
+    if (dndMod || typeof window === 'undefined') return;
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      }
+    ).requestIdleCallback;
+    const cancelRic = (
+      window as unknown as { cancelIdleCallback?: (id: number) => void }
+    ).cancelIdleCallback;
+    if (typeof ric === 'function') {
+      const id = ric(() => ensureDnd(), { timeout: 1200 });
+      return () => cancelRic?.(id);
+    }
+    const timer = window.setTimeout(ensureDnd, 900);
+    return () => window.clearTimeout(timer);
+  });
+
   // 无障碍键盘排序状态
   let kbPickKey = $state<string | null>(null);
   let kbBackupOrder: Array<{ kind: 'shortcut' | 'folder'; id: string; order: number }> = [];
   let kbAnnouncement = $state('');
+
+  function cancelKeyboardSort(): void {
+    if (kbPickKey === null) return;
+    store.restoreOrderSnapshot(kbBackupOrder);
+    kbPickKey = null;
+    kbAnnouncement = '已取消移动并恢复原位';
+  }
+
+  $effect(() => {
+    if (kbPickKey === null || typeof window === 'undefined') return;
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelKeyboardSort();
+      }
+    };
+    const onGlobalPointer = () => {
+      cancelKeyboardSort();
+    };
+    window.addEventListener('keydown', onGlobalKey, true);
+    window.addEventListener('pointerdown', onGlobalPointer, true);
+    return () => {
+      window.removeEventListener('keydown', onGlobalKey, true);
+      window.removeEventListener('pointerdown', onGlobalPointer, true);
+    };
+  });
 
   let orderedGroups = $derived(
     [...store.data.groups].sort((a, b) => a.order - b.order)
@@ -162,7 +233,9 @@
   }
 
   $effect(() => {
-    return monitorForElements({
+    const mod = dndMod;
+    if (!mod) return;
+    return mod.monitorForElements({
       onDragStart({ source }) {
         const d = source.data;
         if (typeof d.kind === 'string' && typeof d.id === 'string') {
@@ -215,90 +288,114 @@
 
   function entryDnD(
     node: HTMLElement,
-    params: { kind: 'shortcut' | 'folder'; id: string }
+    params: { kind: 'shortcut' | 'folder'; id: string; dnd: DndBundle | null }
   ) {
     let current = params;
+    let cleanup: (() => void) | null = null;
     const key = () => `${current.kind}:${current.id}`;
 
-    const cleanup = combine(
-      draggable({
-        element: node,
-        getInitialData: () => ({ kind: current.kind, id: current.id }),
-      }),
-      dropTargetForElements({
-        element: node,
-        getData: () => ({
-          targetType: 'entry',
-          kind: current.kind,
-          id: current.id,
+    function bind(mod: DndBundle | null) {
+      if (!mod || cleanup) return;
+      cleanup = mod.combine(
+        mod.draggable({
+          element: node,
+          getInitialData: () => ({ kind: current.kind, id: current.id }),
         }),
-        onDragEnter() {
-          hoverTargetKey = key();
-        },
-        onDrag({ location, source }) {
-          const srcKind = source.data.kind;
-          const srcId = source.data.id;
-          if (srcKind === current.kind && srcId === current.id) return;
+        mod.dropTargetForElements({
+          element: node,
+          getData: () => ({
+            targetType: 'entry',
+            kind: current.kind,
+            id: current.id,
+          }),
+          onDragEnter() {
+            hoverTargetKey = key();
+          },
+          onDrag({ location, source }) {
+            const srcKind = source.data.kind;
+            const srcId = source.data.id;
+            if (srcKind === current.kind && srcId === current.id) return;
 
-          const rect = node.getBoundingClientRect();
-          const relX = (location.current.input.clientX - rect.left) / Math.max(1, rect.width);
-          hoverTargetKey = key();
+            const rect = node.getBoundingClientRect();
+            const relX =
+              (location.current.input.clientX - rect.left) / Math.max(1, rect.width);
+            hoverTargetKey = key();
 
-          // 中心区域（28% - 72%）且源为快捷方式时，停顿 350ms 高亮合并文件夹
-          if (srcKind === 'shortcut' && relX > 0.28 && relX < 0.72) {
-            if (dwellTargetKey !== key()) {
+            // 中心区域（28% - 72%）且源为快捷方式时，停顿 350ms 高亮合并文件夹
+            if (srcKind === 'shortcut' && relX > 0.28 && relX < 0.72) {
+              if (dwellTargetKey !== key()) {
+                clearDwell();
+                dwellTargetKey = key();
+                hoverMode = relX < 0.5 ? 'before' : 'after';
+                dwellTimer = setTimeout(() => {
+                  if (hoverTargetKey === key()) {
+                    hoverMode = 'merge';
+                  }
+                }, 350);
+              }
+            } else {
               clearDwell();
-              dwellTargetKey = key();
-              hoverMode = relX < 0.5 ? 'before' : 'after';
-              dwellTimer = setTimeout(() => {
-                if (hoverTargetKey === key()) {
-                  hoverMode = 'merge';
-                }
-              }, 350);
+              hoverMode = relX >= 0.5 ? 'after' : 'before';
             }
-          } else {
-            clearDwell();
-            hoverMode = relX >= 0.5 ? 'after' : 'before';
-          }
-        },
-        onDragLeave() {
-          if (hoverTargetKey === key()) {
-            clearDwell();
-            hoverTargetKey = null;
-            hoverMode = null;
-          }
-        },
-      })
-    );
+          },
+          onDragLeave() {
+            if (hoverTargetKey === key()) {
+              clearDwell();
+              hoverTargetKey = null;
+              hoverMode = null;
+            }
+          },
+        })
+      );
+    }
+
+    bind(params.dnd);
 
     return {
-      update(next: { kind: 'shortcut' | 'folder'; id: string }) {
+      update(next: { kind: 'shortcut' | 'folder'; id: string; dnd: DndBundle | null }) {
         current = next;
+        bind(next.dnd);
       },
       destroy() {
         clearDwell();
-        cleanup();
+        cleanup?.();
+        cleanup = null;
       },
     };
   }
 
-  function groupDropTarget(node: HTMLElement, groupId: string) {
-    let currentId = groupId;
-    const cleanup = dropTargetForElements({
-      element: node,
-      getData: () => ({ targetType: 'group', groupId: currentId }),
-      onDragEnter() {
-        if (currentId !== 'all') hoverGroupId = currentId;
-      },
-      onDragLeave() {
-        if (hoverGroupId === currentId) hoverGroupId = null;
-      },
-    });
+  function groupDropTarget(
+    node: HTMLElement,
+    params: { groupId: string; dnd: DndBundle | null }
+  ) {
+    let currentId = params.groupId;
+    let cleanup: (() => void) | null = null;
+
+    function bind(mod: DndBundle | null) {
+      if (!mod || cleanup) return;
+      cleanup = mod.dropTargetForElements({
+        element: node,
+        getData: () => ({ targetType: 'group', groupId: currentId }),
+        onDragEnter() {
+          if (currentId !== 'all') hoverGroupId = currentId;
+        },
+        onDragLeave() {
+          if (hoverGroupId === currentId) hoverGroupId = null;
+        },
+      });
+    }
+
+    bind(params.dnd);
+
     return {
-      update(nextId: string) {
-        currentId = nextId;
+      update(next: { groupId: string; dnd: DndBundle | null }) {
+        currentId = next.groupId;
+        bind(next.dnd);
       },
-      destroy: cleanup,
+      destroy() {
+        cleanup?.();
+        cleanup = null;
+      },
     };
   }
 
@@ -333,18 +430,7 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      // 回滚到拾起前顺序
-      for (const snap of kbBackupOrder) {
-        if (snap.kind === 'shortcut') {
-          const s = store.data.shortcuts.find((x) => x.id === snap.id);
-          if (s) s.order = snap.order;
-        } else {
-          const f = store.data.folders.find((x) => x.id === snap.id);
-          if (f) f.order = snap.order;
-        }
-      }
-      kbPickKey = null;
-      kbAnnouncement = '已取消移动并恢复原位';
+      cancelKeyboardSort();
       return;
     }
 
@@ -614,7 +700,12 @@
   }}
 />
 
-<section class="launcher" aria-label="快捷方式启动墙" onwheel={handleLauncherWheel}>
+<section
+  class="launcher"
+  aria-label="快捷方式启动墙"
+  onwheel={handleLauncherWheel}
+  onpointerdown={ensureDnd}
+>
   <span class="sr-only" aria-live="polite">{kbAnnouncement}</span>
 
   <div class="group-bar" role="tablist" aria-label="分组筛选" bind:this={groupBarEl}>
@@ -646,7 +737,7 @@
         class:active={store.data.settings.activeGroupId === grp.id}
         class:is-drop-group={hoverGroupId === grp.id}
         aria-selected={store.data.settings.activeGroupId === grp.id}
-        use:groupDropTarget={grp.id}
+        use:groupDropTarget={{ groupId: grp.id, dnd: dndMod }}
         onclick={() => store.setActiveGroup(grp.id)}
         oncontextmenu={(e) => handleGroupContext(e, grp)}
         title="右键管理分组；拖拽磁贴到此可跨组移动"
@@ -681,7 +772,7 @@
           class:drop-after={isTarget && hoverMode === 'after'}
           class:drop-merge={isTarget && hoverMode === 'merge'}
           in:popSoft={{ duration: 140, y: 0, scale: 0.96, opacityFrom: 0.35 }}
-          use:entryDnD={{ kind: 'shortcut', id: item.id }}
+          use:entryDnD={{ kind: 'shortcut', id: item.id, dnd: dndMod }}
           onclick={(e) => handleTileClick(e, item)}
           oncontextmenu={(e) => handleTileContext(e, item)}
           onkeydown={(e) => handleEntryKeydown(e, entry)}
@@ -723,7 +814,7 @@
           class:drop-after={isTarget && hoverMode === 'after'}
           class:drop-merge={isTarget && hoverMode === 'merge'}
           in:popSoft={{ duration: 140, y: 0, scale: 0.96, opacityFrom: 0.35 }}
-          use:entryDnD={{ kind: 'folder', id: fld.id }}
+          use:entryDnD={{ kind: 'folder', id: fld.id, dnd: dndMod }}
           onclick={() => {
             if (kbPickKey === null) onOpenFolder(fld);
           }}

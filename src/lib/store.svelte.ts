@@ -9,6 +9,7 @@ import {
   ICON_MIGRATION_FLAG,
   STATE_KEY,
   cloneState,
+  deleteCachedIcon,
   estimateStorageUsage,
   getIconCacheCount,
   getSnapshot,
@@ -20,11 +21,14 @@ import {
   loadState,
   normalizeUrl,
   purgeLegacyIconCache,
+  purgeOrphanIconCache,
   restorePresetBrandIcons,
+  sanitizeCustomCss,
   saveDailySnapshot,
   saveState,
   syncAppearanceSnapshot,
 } from './storage';
+import { invalidateIconMemoryUrl } from './icons/cache';
 import type {
   ActiveSyncConflict,
   Folder,
@@ -72,7 +76,6 @@ class WorkbenchStore {
 
   async init(): Promise<void> {
     const loaded = await loadState();
-    await purgeLegacyIconCache();
 
     // 一次性修复历史版本被域名级缓存误覆盖的预置图标（如 PeakTome / SupportOps-Agent）
     let migrated = false;
@@ -92,14 +95,7 @@ class WorkbenchStore {
     syncAppearanceSnapshot(loaded.settings);
     this.ready = true;
 
-    if (loaded.settings.wallpaper.enabled) {
-      const wpMod = await import('./wallpaper');
-      this.wallpaperUrl = await wpMod.loadBakedWallpaperUrl();
-    }
-
-    await saveDailySnapshot(loaded);
-    this.snapshots = await listSnapshots();
-    await this.refreshStorageDiagnostics();
+    await this.syncWallpaperObjectUrl(loaded.settings.wallpaper.enabled);
 
     // 监听来自 Popup / 右键菜单的扩展存储变更，实时同步
     if (!this.storageListenerBound && isExtensionStorageAvailable() && chrome.storage?.onChanged) {
@@ -107,11 +103,50 @@ class WorkbenchStore {
       chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName !== 'local' || !changes[STATE_KEY]?.newValue) return;
         const incoming = hydrateState(changes[STATE_KEY].newValue);
-        if (incoming.updatedAt > this.data.updatedAt) {
+        if (incoming.updatedAt >= this.data.updatedAt) {
           this.data = incoming;
           syncAppearanceSnapshot(incoming.settings);
+          void this.syncWallpaperObjectUrl(incoming.settings.wallpaper.enabled);
         }
       });
+    }
+
+    // 非阻塞后台清理旧图标缓存、孤儿缓存与每日快照
+    void (async () => {
+      await purgeLegacyIconCache();
+      const validKeys = new Set(
+        this.data.shortcuts
+          .map((s) => s.iconCacheKey)
+          .filter((k): k is string => Boolean(k))
+      );
+      await purgeOrphanIconCache(validKeys);
+      await saveDailySnapshot(this.data);
+      this.snapshots = await listSnapshots();
+      await this.refreshStorageDiagnostics();
+    })();
+  }
+
+  private async syncWallpaperObjectUrl(enabled: boolean): Promise<void> {
+    if (this.wallpaperUrl) {
+      URL.revokeObjectURL(this.wallpaperUrl);
+      this.wallpaperUrl = null;
+    }
+    if (!enabled) return;
+    try {
+      const wpMod = await import('./wallpaper');
+      const url = await wpMod.loadWallpaperUrl();
+      if (url) {
+        this.wallpaperUrl = url;
+        return;
+      }
+    } catch {
+      // 忽略异常并降级回纯光影底
+    }
+    // Blob 缺失时自动降级关闭 data-wallpaper，避免白字隐身
+    if (this.data.settings.wallpaper.enabled) {
+      this.data.settings.wallpaper.enabled = false;
+      syncAppearanceSnapshot(this.data.settings);
+      this.persist(false);
     }
   }
 
@@ -132,8 +167,10 @@ class WorkbenchStore {
     this.undoCount = this.undoStack.length;
   }
 
-  private persist(scheduleSnapshot = true): void {
-    this.data.updatedAt = Date.now();
+  private persist(scheduleSnapshot = true, preserveUpdatedAt = false): void {
+    if (!preserveUpdatedAt) {
+      this.data.updatedAt = Date.now();
+    }
     const snap = cloneState(this.data);
     this.persistChain = this.persistChain.then(() => saveState(snap));
 
@@ -163,6 +200,7 @@ class WorkbenchStore {
     this.undoCount = this.undoStack.length;
     this.data = prev;
     syncAppearanceSnapshot(this.data.settings);
+    void this.syncWallpaperObjectUrl(this.data.settings.wallpaper.enabled);
     this.persist();
     this.showToast('已撤销上一步操作');
     return true;
@@ -187,7 +225,7 @@ class WorkbenchStore {
   }
 
   setCustomCss(css: string): void {
-    this.data.settings.customCss = css.slice(0, 32_000);
+    this.data.settings.customCss = sanitizeCustomCss(css);
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
   }
@@ -262,9 +300,7 @@ class WorkbenchStore {
       return;
     }
     this.data.settings.activeView = view;
-    if (view === 'workspace') {
-      this.data.settings.focusMode = false;
-    }
+    this.data.settings.focusMode = false;
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
   }
@@ -376,11 +412,23 @@ class WorkbenchStore {
     }
     this.pushUndo();
     const hydrated = hydrateState(incoming);
-    // 保留本机壁纸开关状态，避免云端剥离二进制后错误开启空壁纸
-    hydrated.settings.wallpaper = cloneState(this.data).settings.wallpaper;
+    // 保留本机壁纸与当前视图态，且保留远端/合并 updatedAt 避免立刻被标脏触发假冲突
+    const localSettings = cloneState(this.data).settings;
+    hydrated.settings.wallpaper = localSettings.wallpaper;
+    hydrated.settings.activeView = localSettings.activeView;
+    hydrated.settings.focusMode = localSettings.focusMode;
+    hydrated.settings.activeGroupId = hydrated.groups.some(
+      (g) => g.id === localSettings.activeGroupId
+    )
+      ? localSettings.activeGroupId
+      : 'all';
+    hydrated.updatedAt =
+      typeof incoming.updatedAt === 'number' && incoming.updatedAt > 0
+        ? incoming.updatedAt
+        : hydrated.updatedAt;
     this.data = hydrated;
     syncAppearanceSnapshot(hydrated.settings);
-    this.persist(true);
+    this.persist(true, true);
   }
 
   toggleServicePanel(): void {
@@ -621,10 +669,15 @@ class WorkbenchStore {
     if (!live) return;
 
     if (res.iconCacheKey) {
+      const oldKey = live.iconCacheKey;
       live.iconCacheKey = res.iconCacheKey;
       live.normalizedMode = res.normalizedMode;
       live.iconNeedsLightPlate = res.iconNeedsLightPlate;
       live.iconNeedsDarkPlate = res.iconNeedsDarkPlate;
+      if (oldKey && oldKey !== res.iconCacheKey) {
+        invalidateIconMemoryUrl(oldKey);
+        void deleteCachedIcon(oldKey);
+      }
       if (!silent) {
         live.iconMode = 'auto';
         this.showToast(
@@ -820,6 +873,21 @@ class WorkbenchStore {
     this.persist();
   }
 
+  restoreOrderSnapshot(
+    backup: Array<{ kind: 'shortcut' | 'folder'; id: string; order: number }>
+  ): void {
+    for (const snap of backup) {
+      if (snap.kind === 'shortcut') {
+        const s = this.data.shortcuts.find((x) => x.id === snap.id);
+        if (s) s.order = snap.order;
+      } else {
+        const f = this.data.folders.find((x) => x.id === snap.id);
+        if (f) f.order = snap.order;
+      }
+    }
+    this.persist(false);
+  }
+
   private getMaxTopLevelOrder(): number {
     const sMax = this.data.shortcuts.reduce((a, s) => Math.max(a, s.order), -1);
     const fMax = this.data.folders.reduce((a, f) => Math.max(a, f.order), -1);
@@ -835,7 +903,12 @@ class WorkbenchStore {
     if (!res.ok) return res;
 
     if (this.wallpaperUrl) URL.revokeObjectURL(this.wallpaperUrl);
-    this.wallpaperUrl = await wpMod.loadWallpaperUrl();
+    const loadedUrl = await wpMod.loadWallpaperUrl();
+    if (!loadedUrl) {
+      this.wallpaperUrl = null;
+      return { ok: false, error: '壁纸读取失败，请重试' };
+    }
+    this.wallpaperUrl = loadedUrl;
     this.data.settings.wallpaper.enabled = true;
     this.data.settings.wallpaper.accentColor = res.accentColor ?? null;
     this.data.settings.wallpaper.updatedAt = Date.now();
@@ -1076,6 +1149,36 @@ class WorkbenchStore {
     this.showToast('已删除待办（Ctrl+Z 可撤销）');
   }
 
+  private buildObsidianUri(payload: string): void {
+    const { vault, dailyPath } = this.data.settings.obsidian;
+    const basePairs: Array<[string, string]> = [];
+    if (vault) basePairs.push(['vault', vault]);
+    if (dailyPath) basePairs.push(['filepath', dailyPath]);
+    else basePairs.push(['daily', 'true']);
+    basePairs.push(['mode', 'append']);
+
+    const encodePairs = (pairs: Array<[string, string]>) =>
+      pairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+
+    const directUri = `obsidian://advanced-uri?${encodePairs([
+      ...basePairs,
+      ['data', payload],
+    ])}`;
+
+    if (directUri.length > 16_000) {
+      void this.copyText(payload, '内容较长已复制到剪贴板，正在唤起 Obsidian');
+      const clipUri = `obsidian://advanced-uri?${encodePairs([
+        ...basePairs,
+        ['clipboard', 'true'],
+      ])}`;
+      window.location.href = clipUri;
+      return;
+    }
+
+    window.location.href = directUri;
+    this.showToast('已唤起 Obsidian Advanced URI');
+  }
+
   sendTodosToObsidian(): void {
     const active = this.data.todos.filter((t) => t.text.trim().length > 0);
     if (active.length === 0) {
@@ -1086,22 +1189,7 @@ class WorkbenchStore {
     const lines = active
       .map((t) => `- [${t.done ? 'x' : ' '}] ${t.text}`)
       .join('\n');
-    const payload = `${header}${lines}`;
-
-    const params = new URLSearchParams();
-    const { vault, dailyPath } = this.data.settings.obsidian;
-    if (vault) params.set('vault', vault);
-    if (dailyPath) {
-      params.set('filepath', dailyPath);
-    } else {
-      params.set('daily', 'true');
-    }
-    params.set('mode', 'append');
-    params.set('data', payload);
-
-    const uri = `obsidian://advanced-uri?${params.toString()}`;
-    window.location.href = uri;
-    this.showToast('已唤起 Obsidian Advanced URI');
+    this.buildObsidianUri(`${header}${lines}`);
   }
 
   setScratchpad(text: string): void {
@@ -1115,21 +1203,7 @@ class WorkbenchStore {
       this.showToast('草稿纸为空，暂无内容可发送');
       return;
     }
-    const payload = `\n\n## Workbench 随手草稿 (${todayIsoDate()})\n${trimmed}`;
-    const params = new URLSearchParams();
-    const { vault, dailyPath } = this.data.settings.obsidian;
-    if (vault) params.set('vault', vault);
-    if (dailyPath) {
-      params.set('filepath', dailyPath);
-    } else {
-      params.set('daily', 'true');
-    }
-    params.set('mode', 'append');
-    params.set('data', payload);
-
-    const uri = `obsidian://advanced-uri?${params.toString()}`;
-    window.location.href = uri;
-    this.showToast('已唤起 Obsidian Advanced URI');
+    this.buildObsidianUri(`\n\n## Workbench 随手草稿 (${todayIsoDate()})\n${trimmed}`);
   }
 
   addSnippet(label: string, command: string, kind: SnippetKind = 'command'): void {
@@ -1209,6 +1283,7 @@ class WorkbenchStore {
       this.pushUndo();
       this.data = next;
       syncAppearanceSnapshot(next.settings);
+      void this.syncWallpaperObjectUrl(next.settings.wallpaper.enabled);
       this.persist();
       this.showToast('已成功导入备份数据');
       return { ok: true };
@@ -1226,6 +1301,7 @@ class WorkbenchStore {
     this.pushUndo();
     this.data = snap;
     syncAppearanceSnapshot(snap.settings);
+    void this.syncWallpaperObjectUrl(snap.settings.wallpaper.enabled);
     this.persist(false);
     this.showToast(`已恢复 ${date} 快照`);
   }
@@ -1236,6 +1312,7 @@ class WorkbenchStore {
     fresh.settings.theme = this.data.settings.theme;
     this.data = fresh;
     syncAppearanceSnapshot(fresh.settings);
+    void this.syncWallpaperObjectUrl(false);
     this.persist();
     this.showToast('已恢复初始预置数据（Ctrl+Z 可撤销）');
   }

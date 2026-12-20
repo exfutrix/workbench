@@ -46,6 +46,7 @@
     const state = await loadState();
     groups = [...state.groups].sort((a, b) => a.order - b.order);
     theme = state.settings.theme;
+    document.documentElement.setAttribute('data-theme', theme);
     groupId =
       groups.find((g) => g.id === state.settings.lastPopupGroupId)?.id ||
       groups[0]?.id ||
@@ -193,13 +194,17 @@
       class="sidepanel-trigger"
       title="打开侧边栏整理标签"
       aria-label="打开侧边栏整理标签"
-      onclick={() => {
+      onclick={async () => {
         if (
           typeof chrome !== 'undefined' &&
           chrome.sidePanel?.open &&
           activeWindowId !== undefined
         ) {
-          void chrome.sidePanel.open({ windowId: activeWindowId });
+          try {
+            await chrome.sidePanel.open({ windowId: activeWindowId });
+          } catch {
+            // 忽略窗口受限异常
+          }
           window.close();
         }
       }}
@@ -214,6 +219,11 @@
         <Check size={18} strokeWidth={2.25} />
       </span>
       <p>已收藏至「{groups.find((g) => g.id === groupId)?.name || '分组'}」</p>
+    </div>
+  {:else if !loading && !rawUrl}
+    <div class="restricted-state" role="status">
+      <p>当前页面（如浏览器内置页或扩展页）不支持直接收藏。</p>
+      <p class="restricted-sub">可在普通网页使用 <code>Alt+Shift+S</code> 一键收藏，或点击右上角打开侧边栏整理标签。</p>
     </div>
   {:else if !loading}
     <form class="popup-form" onsubmit={handleSave}>
@@ -420,5 +430,27 @@
     margin: 0;
     font-size: 0.875rem;
     font-weight: 500;
+  }
+
+  .restricted-state {
+    padding: 16px 6px 8px;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--fg-secondary);
+  }
+
+  .restricted-state p {
+    margin: 0 0 8px;
+  }
+
+  .restricted-sub {
+    font-size: 0.75rem;
+    color: var(--fg-muted);
+    line-height: 1.5;
+  }
+
+  .restricted-sub code {
+    font-family: var(--font-mono);
+    font-size: 0.71875rem;
   }
 </style>

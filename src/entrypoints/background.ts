@@ -1,6 +1,10 @@
 import { SEARCH_ENGINES } from '$lib/defaults';
 import { generateOklchBadge } from '$lib/icons/badge';
-import { buildSearchUrl, searchPalette } from '$lib/search';
+import {
+  buildSearchUrl,
+  ensurePinyinMatcher,
+  searchPalette,
+} from '$lib/search';
 import {
   STATE_KEY,
   cloneState,
@@ -23,39 +27,59 @@ function escapeXml(text: string): string {
     .replace(/'/g, '&apos;');
 }
 
-async function rebuildContextMenus(): Promise<void> {
-  if (!chrome.contextMenus) return;
-  try {
-    const state = await loadState();
-    const groups = [...state.groups].sort((a, b) => a.order - b.order);
+let lastGroupsSig = '';
+let menuRebuildChain: Promise<void> = Promise.resolve();
 
-    await new Promise<void>((resolve) => {
-      chrome.contextMenus.removeAll(() => resolve());
-    });
+function createMenuSafe(props: chrome.contextMenus.CreateProperties): void {
+  chrome.contextMenus.create(props, () => {
+    void chrome.runtime?.lastError;
+  });
+}
 
-    chrome.contextMenus.create({
-      id: MENU_ROOT_ID,
-      title: '收藏到 Workbench',
-      contexts: ['page', 'link'],
-    });
+function rebuildContextMenus(force = false): Promise<void> {
+  if (!chrome.contextMenus) return Promise.resolve();
+  menuRebuildChain = menuRebuildChain
+    .then(async () => {
+      try {
+        const state = await loadState();
+        const groups = [...state.groups].sort((a, b) => a.order - b.order);
+        const sig = groups.map((g) => `${g.id}:${g.name}`).join('|');
+        if (!force && sig === lastGroupsSig) return;
+        lastGroupsSig = sig;
 
-    for (const grp of groups) {
-      chrome.contextMenus.create({
-        id: `${MENU_GROUP_PREFIX}${grp.id}`,
-        parentId: MENU_ROOT_ID,
-        title: grp.name,
-        contexts: ['page', 'link'],
-      });
-    }
+        await new Promise<void>((resolve) => {
+          chrome.contextMenus.removeAll(() => {
+            void chrome.runtime?.lastError;
+            resolve();
+          });
+        });
 
-    chrome.contextMenus.create({
-      id: MENU_OPEN_SIDEPANEL_ID,
-      title: '打开 Workbench 侧边栏',
-      contexts: ['page', 'link'],
-    });
-  } catch {
-    // Service Worker 周期内忽略瞬时竞争错误
-  }
+        createMenuSafe({
+          id: MENU_ROOT_ID,
+          title: '收藏到 Workbench',
+          contexts: ['page', 'link'],
+        });
+
+        for (const grp of groups) {
+          createMenuSafe({
+            id: `${MENU_GROUP_PREFIX}${grp.id}`,
+            parentId: MENU_ROOT_ID,
+            title: grp.name,
+            contexts: ['page', 'link'],
+          });
+        }
+
+        createMenuSafe({
+          id: MENU_OPEN_SIDEPANEL_ID,
+          title: '打开 Workbench 侧边栏',
+          contexts: ['page', 'link'],
+        });
+      } catch {
+        // Service Worker 周期内忽略瞬时竞争错误
+      }
+    })
+    .catch(() => {});
+  return menuRebuildChain;
 }
 
 async function handleContextSave(
@@ -136,16 +160,16 @@ function openOmniboxUrl(
 
 export default defineBackground(() => {
   chrome.runtime.onInstalled.addListener(() => {
-    void rebuildContextMenus();
+    void rebuildContextMenus(true);
   });
 
   chrome.runtime.onStartup.addListener(() => {
-    void rebuildContextMenus();
+    void rebuildContextMenus(true);
   });
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'local' && changes[STATE_KEY]) {
-      void rebuildContextMenus();
+      void rebuildContextMenus(false);
     }
   });
 
@@ -172,9 +196,12 @@ export default defineBackground(() => {
       description: 'Workbench：输入短码、关键词，或 g / gh / b 搜索',
     });
 
+    let omniboxSeq = 0;
     chrome.omnibox.onInputChanged.addListener((text, suggest) => {
+      const seq = ++omniboxSeq;
       void (async () => {
-        const state = await loadState();
+        const [state] = await Promise.all([loadState(), ensurePinyinMatcher()]);
+        if (seq !== omniboxSeq) return;
         const res = searchPalette(
           text,
           state.groups,
@@ -183,8 +210,14 @@ export default defineBackground(() => {
           false,
           state.folders
         );
+        const seenContent = new Set<string>();
         const suggestions = res.items
-          .filter((item) => item.url && isSafeUrl(item.url))
+          .filter((item) => {
+            if (!item.url || !isSafeUrl(item.url)) return false;
+            if (seenContent.has(item.url)) return false;
+            seenContent.add(item.url);
+            return true;
+          })
           .slice(0, 6)
           .map((item) => {
             const aliasPart = item.alias
@@ -211,7 +244,7 @@ export default defineBackground(() => {
           return;
         }
 
-        const state = await loadState();
+        const [state] = await Promise.all([loadState(), ensurePinyinMatcher()]);
         const res = searchPalette(
           trimmed,
           state.groups,

@@ -3,7 +3,7 @@
   import Flag from 'lucide-svelte/icons/flag';
   import X from 'lucide-svelte/icons/x';
   import { popSoft } from '$lib/motion';
-  import { searchPalette } from '$lib/search';
+  import { ensurePinyinMatcher, isPinyinReady, searchPalette } from '$lib/search';
   import { executePaletteItem } from '$lib/searchActions';
   import { isExtensionEnvironment } from '$lib/storage';
   import { store } from '$lib/store.svelte';
@@ -27,13 +27,42 @@
   let teleportBookmarks = $state<PaletteItem[]>([]);
   let teleportCanPrompt = $state(false);
   let teleportSeq = 0;
+  let teleportDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let pinyinReady = $state(isPinyinReady());
   let DropdownComp = $state<typeof SearchDropdownListType | null>(null);
   let dropdownLoading: Promise<void> | null = null;
   let isNarrow = $state(false);
   let inputEl = $state<HTMLInputElement | null>(null);
   let wrapEl = $state<HTMLDivElement | null>(null);
 
+  function warmPinyin(): void {
+    if (pinyinReady) return;
+    void ensurePinyinMatcher().then((ok) => {
+      if (ok) pinyinReady = true;
+    });
+  }
+
+  $effect(() => {
+    if (pinyinReady || typeof window === 'undefined') return;
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      }
+    ).requestIdleCallback;
+    const cancelRic = (
+      window as unknown as { cancelIdleCallback?: (id: number) => void }
+    ).cancelIdleCallback;
+    if (typeof ric === 'function') {
+      const id = ric(() => warmPinyin(), { timeout: 1400 });
+      return () => cancelRic?.(id);
+    }
+    const timer = window.setTimeout(warmPinyin, 1000);
+    return () => window.clearTimeout(timer);
+  });
+
   function ensureDropdown(): void {
+    warmPinyin();
     if (DropdownComp || dropdownLoading) return;
     dropdownLoading = import('./SearchDropdownList.svelte').then((mod) => {
       DropdownComp = mod.default;
@@ -55,7 +84,12 @@
     }
   }
 
-  async function runTeleportSearch(rawQuery: string): Promise<void> {
+  function runTeleportSearch(rawQuery: string): void {
+    const seq = ++teleportSeq;
+    if (teleportDebounceTimer !== null) {
+      clearTimeout(teleportDebounceTimer);
+      teleportDebounceTimer = null;
+    }
     if (!isExtensionEnvironment()) {
       teleportTabs = [];
       teleportBookmarks = [];
@@ -67,22 +101,23 @@
       teleportBookmarks = [];
       return;
     }
-    const seq = ++teleportSeq;
-    try {
-      const mod = await import('$lib/teleport');
-      const [perm, res] = await Promise.all([
-        mod.getTeleportPermissionState(),
-        mod.searchBrowserTeleport(q),
-      ]);
-      if (seq !== teleportSeq) return;
-      teleportCanPrompt = perm.supported && !perm.allGranted;
-      teleportTabs = res.tabs;
-      teleportBookmarks = res.bookmarks;
-    } catch {
-      if (seq !== teleportSeq) return;
-      teleportTabs = [];
-      teleportBookmarks = [];
-    }
+    teleportDebounceTimer = setTimeout(() => {
+      teleportDebounceTimer = null;
+      void (async () => {
+        try {
+          const mod = await import('$lib/teleport');
+          const res = await mod.searchBrowserTeleport(q);
+          if (seq !== teleportSeq) return;
+          teleportCanPrompt = res.perm.supported && !res.perm.allGranted;
+          teleportTabs = res.tabs;
+          teleportBookmarks = res.bookmarks;
+        } catch {
+          if (seq !== teleportSeq) return;
+          teleportTabs = [];
+          teleportBookmarks = [];
+        }
+      })();
+    }, 70);
   }
 
   async function handleEnableTeleport(): Promise<void> {
@@ -141,8 +176,10 @@
   let hasQuery = $derived(query.trim().length > 0);
   let showDropdown = $derived(dropdownOpen && hasQuery);
 
-  let searchResult = $derived(
-    hasQuery
+  let searchResult = $derived.by(() => {
+    const _py = pinyinReady;
+    void _py;
+    return hasQuery
       ? searchPalette(
           query,
           store.data.groups,
@@ -152,8 +189,8 @@
           store.data.folders,
           openTabs
         )
-      : { mode: 'search' as const, activeBadge: '', isLocalOnly: false, items: [] }
-  );
+      : { mode: 'search' as const, activeBadge: '', isLocalOnly: false, items: [] };
+  });
 
   let flatItems = $derived.by(() => {
     const base = searchResult.items;
@@ -194,13 +231,17 @@
   export function focusSearch(initial?: string): void {
     ensureDropdown();
     if (initial !== undefined) {
-      query = initial;
-      activeIndex = 0;
-      dropdownOpen = initial.trim().length > 0;
-      if (initial.trim().length > 0) void runTeleportSearch(initial);
+      if (!initial.trim()) {
+        resetSearch(false);
+      } else {
+        query = initial;
+        activeIndex = 0;
+        dropdownOpen = true;
+        runTeleportSearch(initial);
+      }
     } else if (query.trim().length > 0) {
       dropdownOpen = true;
-      void runTeleportSearch(query);
+      runTeleportSearch(query);
     }
     void refreshTeleportState();
     queueMicrotask(() => {
@@ -212,10 +253,7 @@
 
   export function toggleSearchFocus(): void {
     if (typeof document !== 'undefined' && document.activeElement === inputEl) {
-      query = '';
-      activeIndex = 0;
-      dropdownOpen = false;
-      inputEl?.blur();
+      resetSearch(true);
       return;
     }
     focusSearch();
@@ -223,6 +261,10 @@
 
   function resetSearch(blur = false): void {
     teleportSeq++;
+    if (teleportDebounceTimer !== null) {
+      clearTimeout(teleportDebounceTimer);
+      teleportDebounceTimer = null;
+    }
     query = '';
     activeIndex = 0;
     dropdownOpen = false;
@@ -268,10 +310,12 @@
         e.preventDefault();
         query = activeItem.alias;
         activeIndex = 0;
+        runTeleportSearch(query);
       } else if (activeItem.kind === 'shortcut') {
         e.preventDefault();
         query = activeItem.title;
         activeIndex = 0;
+        runTeleportSearch(query);
       }
       return;
     }

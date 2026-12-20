@@ -50,7 +50,10 @@ async function decodeImage(blob: Blob): Promise<{
   img.decoding = 'async';
   await new Promise<void>((resolve, reject) => {
     img.onload = () => resolve();
-    img.onerror = () => reject(new Error('无法解码壁纸图片'));
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('无法解码壁纸图片'));
+    };
     img.src = objectUrl;
   });
   return {
@@ -154,11 +157,14 @@ export async function processAndBakeWallpaper(
     const accentColor = extractSafeAccentFromCanvas(canvas);
     const rawBlob = await canvasToBlob(canvas, 0.88);
     await clearWallpaperBlobs();
-    await putWallpaperBlob({
+    const stored = await putWallpaperBlob({
       id: 'raw',
       blob: rawBlob,
       updatedAt: Date.now(),
     });
+    if (!stored) {
+      return { ok: false, error: '本地存储空间不足，壁纸保存失败' };
+    }
 
     return { ok: true, accentColor };
   } catch {

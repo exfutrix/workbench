@@ -84,6 +84,16 @@ export function getDb(): Promise<IDBPDatabase<WorkbenchDB>> | null {
           db.createObjectStore('wallpapers', { keyPath: 'id' });
         }
       },
+      blocking(_currentVersion, _blockedVersion, event) {
+        (event.target as IDBDatabase | null)?.close();
+        dbPromise = null;
+      },
+      terminated() {
+        dbPromise = null;
+      },
+    }).catch((err) => {
+      dbPromise = null;
+      throw err;
     });
   }
   return dbPromise;
@@ -143,6 +153,7 @@ export function getExtensionFaviconUrl(url: string): string | null {
 }
 
 const SAFE_OKLCH_RE = /^oklch\(\s*(0\.\d+)\s+(0\.\d+)\s+(\d+(?:\.\d+)?)\s*\)$/;
+const SAFE_BADGE_COLOR_RE = /^(#[0-9a-fA-F]{3,8}|oklch\([^;{}()]+\))$/;
 const CUSTOM_CSS_STYLE_ID = 'wb-custom-css';
 const MAX_CUSTOM_CSS_LEN = 32_000;
 
@@ -160,10 +171,25 @@ export function resolveThemeColor(
   return '#f4f5f7';
 }
 
+export function sanitizeCustomCss(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .slice(0, MAX_CUSTOM_CSS_LEN)
+    .replace(/@import\b[^;\n]*;?/gi, '/* blocked @import */')
+    .replace(/url\(\s*(['"]?)\s*(?:https?:|\/\/)[^)]*\)/gi, 'url()');
+}
+
 export function applyCustomCss(css: string): void {
   if (typeof document === 'undefined') return;
-  const trimmed = typeof css === 'string' ? css.trim() : '';
   const existing = document.getElementById(CUSTOM_CSS_STYLE_ID);
+  if (
+    typeof location !== 'undefined' &&
+    location.search.includes('safemode=1')
+  ) {
+    existing?.remove();
+    return;
+  }
+  const trimmed = sanitizeCustomCss(css).trim();
   if (!trimmed) {
     existing?.remove();
     return;
@@ -173,7 +199,7 @@ export function applyCustomCss(css: string): void {
       ? existing
       : document.createElement('style');
   styleEl.id = CUSTOM_CSS_STYLE_ID;
-  styleEl.textContent = trimmed.slice(0, MAX_CUSTOM_CSS_LEN);
+  styleEl.textContent = trimmed;
   if (!existing) {
     document.head.appendChild(styleEl);
   }
@@ -354,8 +380,9 @@ function hydrateState(raw: unknown): WorkbenchState {
               iconNeedsDarkPlate: exclusive ? false : Boolean(s.iconNeedsDarkPlate),
               badgeColor: exclusive
                 ? exclusive.badgeColor
-                : typeof s.badgeColor === 'string' && s.badgeColor
-                  ? s.badgeColor
+                : typeof s.badgeColor === 'string' &&
+                    SAFE_BADGE_COLOR_RE.test(s.badgeColor.trim())
+                  ? s.badgeColor.trim()
                   : '#2d5a4c',
               badgeText: exclusive
                 ? exclusive.badgeText
@@ -471,7 +498,7 @@ function hydrateState(raw: unknown): WorkbenchState {
       servicePanelCollapsed: Boolean(settingsSrc.servicePanelCollapsed),
       customCss:
         typeof settingsSrc.customCss === 'string'
-          ? settingsSrc.customCss.slice(0, MAX_CUSTOM_CSS_LEN)
+          ? sanitizeCustomCss(settingsSrc.customCss)
           : '',
       githubUsername:
         typeof settingsSrc.githubUsername === 'string'
@@ -734,14 +761,38 @@ export async function getWallpaperBlob(
   }
 }
 
-export async function putWallpaperBlob(record: WallpaperBlobRecord): Promise<void> {
+export async function purgeOrphanIconCache(
+  validKeys: Set<string>
+): Promise<number> {
   const dbP = getDb();
-  if (!dbP) return;
+  if (!dbP) return 0;
+  try {
+    const db = await dbP;
+    const keys = await db.getAllKeys('iconCache');
+    let removed = 0;
+    const tx = db.transaction('iconCache', 'readwrite');
+    for (const k of keys) {
+      if (typeof k === 'string' && !validKeys.has(k)) {
+        await tx.store.delete(k);
+        removed++;
+      }
+    }
+    await tx.done;
+    return removed;
+  } catch {
+    return 0;
+  }
+}
+
+export async function putWallpaperBlob(record: WallpaperBlobRecord): Promise<boolean> {
+  const dbP = getDb();
+  if (!dbP) return false;
   try {
     const db = await dbP;
     await db.put('wallpapers', record);
+    return true;
   } catch {
-    // 忽略异常
+    return false;
   }
 }
 

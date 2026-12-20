@@ -1,6 +1,7 @@
 <script lang="ts">
   import X from 'lucide-svelte/icons/x';
   import { fadeSoft, popSoft } from '$lib/motion';
+  import { focusTrap } from '$lib/focusTrap';
   import { store } from '$lib/store.svelte';
 
   interface Props {
@@ -41,6 +42,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="milestone-modal-title"
+      use:focusTrap
       transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <div class="modal-header">

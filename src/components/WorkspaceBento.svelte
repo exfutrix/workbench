@@ -99,6 +99,9 @@
   );
 
   let localServiceIdSet = $derived(new Set(localServiceTargets.map((t) => t.id)));
+  let localServiceTargetKey = $derived(
+    localServiceTargets.map((t) => `${t.id}:${t.url}`).join('|')
+  );
 
   async function runServiceProbe() {
     probeController?.abort();
@@ -111,25 +114,37 @@
     const ctrl = new AbortController();
     probeController = ctrl;
     probingServices = true;
-    const res = await probeLocalServices(targets, ctrl.signal);
-    if (ctrl.signal.aborted) return;
-    serviceHealth = res;
-    probingServices = false;
+    try {
+      const res = await probeLocalServices(targets, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      serviceHealth = res;
+    } finally {
+      if (!ctrl.signal.aborted) {
+        probingServices = false;
+      }
+    }
   }
 
   $effect(() => {
-    const _key = localServiceTargets.map((t) => `${t.id}:${t.url}`).join('|');
+    const _key = localServiceTargetKey;
+    void _key;
     void runServiceProbe();
     return () => {
       probeController?.abort();
     };
   });
 
+  let lastGithubUser = '';
   $effect(() => {
     const username = (store.data.settings.githubUsername || '').trim();
     if (!username) {
+      lastGithubUser = '';
       githubActivity = null;
       return;
+    }
+    if (lastGithubUser.toLowerCase() !== username.toLowerCase()) {
+      githubActivity = null;
+      lastGithubUser = username;
     }
     const ctrl = new AbortController();
     void fetchGithub14DayActivity(username, ctrl.signal).then((summary) => {

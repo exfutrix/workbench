@@ -1,6 +1,7 @@
 <script lang="ts">
   import Cloud from 'lucide-svelte/icons/cloud';
   import { fadeSoft, popSoft } from '$lib/motion';
+  import { focusTrap } from '$lib/focusTrap';
   import { store } from '$lib/store.svelte';
   import type { SyncResolution } from '$lib/types';
 
@@ -33,6 +34,7 @@
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="conflict-title"
+      use:focusTrap
       transition:popSoft={{ duration: 240, y: -4, scale: 0.97 }}
     >
       <div class="modal-header">

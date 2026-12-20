@@ -342,6 +342,8 @@ export async function normalizeIconBlob(
       needsDarkPlate: analysis.needsDarkPlate,
       dominantColor: analysis.dominantEdgeColor,
     };
+  } catch {
+    return null;
   } finally {
     decoded.dispose();
   }

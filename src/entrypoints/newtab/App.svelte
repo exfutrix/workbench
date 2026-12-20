@@ -297,7 +297,8 @@
       groupModalOpen ||
       openFolderId !== null ||
       store.syncConflict !== null ||
-      confirmState.open
+      confirmState.open ||
+      ctxState.open
     );
   }
 
@@ -369,12 +370,12 @@
     // Ctrl/Cmd + K：启动页原地聚焦搜索框；工作台唤起 Spotlight 浮层
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      if (isLauncherVisible() && !isOverlayOpen()) {
+      if (paletteOpen) {
+        closePalette();
+      } else if (isLauncherVisible() && !isOverlayOpen()) {
         ctxState.open = false;
         heroRef?.toggleSearchFocus();
-      } else if (paletteOpen) {
-        closePalette();
-      } else {
+      } else if (!isOverlayOpen()) {
         openPalette('');
       }
       return;

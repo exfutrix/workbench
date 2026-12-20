@@ -2,7 +2,7 @@
   import Search from 'lucide-svelte/icons/search';
   import X from 'lucide-svelte/icons/x';
   import { fadeSoft, popSoft } from '$lib/motion';
-  import { searchPalette } from '$lib/search';
+  import { ensurePinyinMatcher, isPinyinReady, searchPalette } from '$lib/search';
   import { executePaletteItem, loadAuthorizedOpenTabs } from '$lib/searchActions';
   import { store } from '$lib/store.svelte';
   import type { OpenTabInfo, PaletteItem } from '$lib/types';
@@ -21,26 +21,40 @@
   let query = $state('');
   let activeIndex = $state(0);
   let openTabs = $state<OpenTabInfo[]>([]);
+  let pinyinReady = $state(isPinyinReady());
 
   $effect(() => {
-    if (open) {
-      query = initialQuery;
-      activeIndex = 0;
-      void loadAuthorizedOpenTabs().then((tabs) => {
-        openTabs = tabs;
-      });
-      queueMicrotask(() => {
-        inputEl?.focus();
-        const len = inputEl?.value.length ?? 0;
-        inputEl?.setSelectionRange(len, len);
+    if (!open) {
+      openTabs = [];
+      return;
+    }
+    let alive = true;
+    query = initialQuery;
+    activeIndex = 0;
+    if (!pinyinReady) {
+      void ensurePinyinMatcher().then((ok) => {
+        if (alive && ok) pinyinReady = true;
       });
     }
+    void loadAuthorizedOpenTabs().then((tabs) => {
+      if (alive) openTabs = tabs;
+    });
+    queueMicrotask(() => {
+      inputEl?.focus();
+      const len = inputEl?.value.length ?? 0;
+      inputEl?.setSelectionRange(len, len);
+    });
+    return () => {
+      alive = false;
+    };
   });
 
   let hasQuery = $derived(query.trim().length > 0);
 
-  let searchResult = $derived(
-    hasQuery
+  let searchResult = $derived.by(() => {
+    const _py = pinyinReady;
+    void _py;
+    return hasQuery
       ? searchPalette(
           query,
           store.data.groups,
@@ -50,8 +64,8 @@
           store.data.folders,
           openTabs
         )
-      : { mode: 'search' as const, activeBadge: '', isLocalOnly: false, items: [] }
-  );
+      : { mode: 'search' as const, activeBadge: '', isLocalOnly: false, items: [] };
+  });
 
   let flatItems = $derived(searchResult.items);
 

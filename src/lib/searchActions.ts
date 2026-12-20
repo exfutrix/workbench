@@ -25,12 +25,9 @@ export function executePaletteItem(
 
   if (item.kind === 'open-tab' && item.tabId !== undefined) {
     opts.onDone();
-    if (typeof chrome !== 'undefined' && chrome.tabs?.update) {
-      void chrome.tabs.update(item.tabId, { active: true });
-      if (item.windowId !== undefined && chrome.windows?.update) {
-        void chrome.windows.update(item.windowId, { focused: true });
-      }
-    }
+    const tid = item.tabId;
+    const wid = item.windowId;
+    void import('./teleport').then((mod) => mod.teleportToTab(tid, wid));
     return;
   }
 

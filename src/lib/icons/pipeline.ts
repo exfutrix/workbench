@@ -47,17 +47,18 @@ async function fetchWithTimeout(
 }
 
 function makeCacheKey(rawUrl: string, itemId?: string): string {
-  // 优先按条目 ID 隔离缓存键，杜绝 github.com 等同域名下不同仓库互撞覆盖
+  const ver = Date.now().toString(36);
+  // 优先按条目 ID + 版本时间戳隔离缓存键，避免同键吊销活 blob URL 导致裂图
   if (itemId) {
-    return `${ICON_CACHE_PREFIX}${itemId}`;
+    return `${ICON_CACHE_PREFIX}${itemId}:${ver}`;
   }
   try {
     const u = new URL(rawUrl);
     const cleanPath = u.pathname.replace(/\/+$/, '').toLowerCase();
-    return `${ICON_CACHE_PREFIX}url:${u.origin.toLowerCase()}${cleanPath}`;
+    return `${ICON_CACHE_PREFIX}url:${u.origin.toLowerCase()}${cleanPath}:${ver}`;
   } catch {
     const host = extractHostname(rawUrl);
-    return `${ICON_CACHE_PREFIX}${host || rawUrl.slice(0, 64)}`;
+    return `${ICON_CACHE_PREFIX}${host || rawUrl.slice(0, 64)}:${ver}`;
   }
 }
 

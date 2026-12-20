@@ -58,13 +58,17 @@ export async function requestTeleportPermissions(): Promise<TeleportPermissionSt
   return getTeleportPermissionState();
 }
 
-export async function queryAuthorizedOpenTabs(): Promise<OpenTabInfo[]> {
+export async function queryAuthorizedOpenTabs(
+  skipPermCheck = false
+): Promise<OpenTabInfo[]> {
   if (!hasPermissionsApi() || typeof chrome.tabs?.query !== 'function') {
     return [];
   }
   try {
-    const granted = await chrome.permissions.contains({ permissions: ['tabs'] });
-    if (!granted) return [];
+    if (!skipPermCheck) {
+      const granted = await chrome.permissions.contains({ permissions: ['tabs'] });
+      if (!granted) return [];
+    }
     const [currentTab, allTabs] = await Promise.all([
       chrome.tabs.getCurrent?.().catch(() => undefined) ?? Promise.resolve(undefined),
       chrome.tabs.query({}),
@@ -89,20 +93,24 @@ export async function queryAuthorizedOpenTabs(): Promise<OpenTabInfo[]> {
   }
 }
 
-export async function searchBrowserTeleport(rawQuery: string): Promise<{
+export async function searchBrowserTeleport(
+  rawQuery: string,
+  permOverride?: TeleportPermissionState
+): Promise<{
   tabs: PaletteItem[];
   bookmarks: PaletteItem[];
+  perm: TeleportPermissionState;
 }> {
   const q = rawQuery.trim();
   if (!q || q.startsWith('>') || !hasPermissionsApi()) {
-    return { tabs: [], bookmarks: [] };
+    return { tabs: [], bookmarks: [], perm: permOverride ?? { ...EMPTY_PERM } };
   }
 
   const qLower = q.toLowerCase();
-  const perm = await getTeleportPermissionState();
+  const perm = permOverride ?? (await getTeleportPermissionState());
 
   const tabsTask: Promise<PaletteItem[]> = perm.tabs
-    ? queryAuthorizedOpenTabs().then((allTabs) => {
+    ? queryAuthorizedOpenTabs(true).then((allTabs) => {
         const hits: PaletteItem[] = [];
         for (const tab of allTabs) {
           if (
@@ -167,7 +175,7 @@ export async function searchBrowserTeleport(rawQuery: string): Promise<{
     .filter((b) => !tabUrls.has((b.url || '').replace(/\/+$/, '').toLowerCase()))
     .slice(0, 3);
 
-  return { tabs, bookmarks };
+  return { tabs, bookmarks, perm };
 }
 
 export async function teleportToTab(

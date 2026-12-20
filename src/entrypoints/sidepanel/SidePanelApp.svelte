@@ -121,24 +121,68 @@
   }
 
   let tabListenersBound = false;
+  const onTabsChanged = () => void refreshOpenTabs();
+
   function bindTabListeners() {
     if (tabListenersBound || typeof chrome === 'undefined' || !chrome.tabs) return;
     tabListenersBound = true;
-    const onChange = () => void refreshOpenTabs();
-    chrome.tabs.onCreated?.addListener(onChange);
-    chrome.tabs.onRemoved?.addListener(onChange);
-    chrome.tabs.onUpdated?.addListener(onChange);
-    chrome.tabs.onMoved?.addListener(onChange);
+    chrome.tabs.onCreated?.addListener(onTabsChanged);
+    chrome.tabs.onRemoved?.addListener(onTabsChanged);
+    chrome.tabs.onUpdated?.addListener(onTabsChanged);
+    chrome.tabs.onMoved?.addListener(onTabsChanged);
   }
 
-  onMount(async () => {
-    await store.init();
-    targetGroupId =
-      store.data.groups.find((g) => g.id === store.data.settings.lastPopupGroupId)?.id ||
-      store.data.groups[0]?.id ||
-      'ai';
-    await checkTabsPermission();
-    if (hasTabsPerm) bindTabListeners();
+  function unbindTabListeners() {
+    if (!tabListenersBound || typeof chrome === 'undefined' || !chrome.tabs) return;
+    tabListenersBound = false;
+    chrome.tabs.onCreated?.removeListener(onTabsChanged);
+    chrome.tabs.onRemoved?.removeListener(onTabsChanged);
+    chrome.tabs.onUpdated?.removeListener(onTabsChanged);
+    chrome.tabs.onMoved?.removeListener(onTabsChanged);
+  }
+
+  onMount(() => {
+    const onPermChanged = () => {
+      void checkTabsPermission().then(() => {
+        if (hasTabsPerm) {
+          bindTabListeners();
+        } else {
+          unbindTabListeners();
+          openTabs = [];
+          selectedIds = [];
+        }
+      });
+    };
+    type PermEventLike = {
+      addListener?: (cb: () => void) => void;
+      removeListener?: (cb: () => void) => void;
+    };
+    const permOnAdded =
+      typeof chrome !== 'undefined'
+        ? (chrome.permissions?.onAdded as unknown as PermEventLike | undefined)
+        : undefined;
+    const permOnRemoved =
+      typeof chrome !== 'undefined'
+        ? (chrome.permissions?.onRemoved as unknown as PermEventLike | undefined)
+        : undefined;
+    permOnAdded?.addListener?.(onPermChanged);
+    permOnRemoved?.addListener?.(onPermChanged);
+
+    void (async () => {
+      await store.init();
+      targetGroupId =
+        store.data.groups.find((g) => g.id === store.data.settings.lastPopupGroupId)?.id ||
+        store.data.groups[0]?.id ||
+        'ai';
+      await checkTabsPermission();
+      if (hasTabsPerm) bindTabListeners();
+    })();
+
+    return () => {
+      unbindTabListeners();
+      permOnAdded?.removeListener?.(onPermChanged);
+      permOnRemoved?.removeListener?.(onPermChanged);
+    };
   });
 
   // Pragmatic DnD 监听：支持拖拽单/多选标签丢入顶部分组胶囊归档
