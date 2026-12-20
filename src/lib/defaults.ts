@@ -212,6 +212,7 @@ export function createDefaultState(): WorkbenchState {
       startDate: '2026-12-19',
     },
     dailyFocus: '',
+    scratchpad: '',
     groups: [
       { id: 'ai', name: 'AI 协作', order: 0 },
       { id: 'dev', name: '开发与项目', order: 1 },
@@ -429,25 +430,32 @@ export function createDefaultState(): WorkbenchState {
         id: 'sn-git-status',
         label: 'Git 状态',
         command: 'git status -sb',
-        kind: 'cli',
+        kind: 'command',
       },
       {
         id: 'sn-docker-ps',
         label: '容器状态',
         command: 'docker compose ps',
-        kind: 'cli',
+        kind: 'command',
       },
       {
         id: 'sn-http-server',
         label: '静态预览',
         command: 'py -m http.server 8000',
-        kind: 'cli',
+        kind: 'command',
       },
       {
         id: 'sn-git-log',
         label: '近期提交',
         command: 'git log --oneline -n 10',
-        kind: 'cli',
+        kind: 'command',
+      },
+      {
+        id: 'sn-prompt-review',
+        label: '代码审阅 Prompt',
+        command:
+          '请从边界条件、性能、安全性与可读性四个维度审阅这段改动，直接指出高优先级问题并给出最小修复方案。',
+        kind: 'prompt',
       },
     ],
     settings: {

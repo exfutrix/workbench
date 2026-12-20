@@ -285,22 +285,36 @@ async function assertStateHealth(page, scope, collector, opts = {}) {
       }
     }
 
-    // 5. 可选：Bento 同行等高对齐校验
+    // 5. 可选：Bento 三栏等高对齐与桌面一屏全览校验
     if (options.checkBentoRowAlign) {
-      const m = document.querySelector('.card-milestone')?.getBoundingClientRect();
-      const t = document.querySelector('.card-todos')?.getBoundingClientRect();
-      const s = document.querySelector('.card-snippets')?.getBoundingClientRect();
-      const v = document.querySelector('.card-services')?.getBoundingClientRect();
-      if (m && t && Math.abs(m.top - t.top) < 4) {
-        const diff1 = Math.abs(m.bottom - t.bottom);
-        if (diff1 > 2) {
-          problems.push(`Bento 第 1 行卡片底边未对齐: diff=${diff1.toFixed(1)}px`);
+      if (window.innerWidth >= 1120) {
+        const left = document.querySelector('.bento-col-left')?.getBoundingClientRect();
+        const center = document.querySelector('.bento-col-center')?.getBoundingClientRect();
+        const right = document.querySelector('.bento-col-right')?.getBoundingClientRect();
+        if (!left || !center || !right) {
+          problems.push('Bento 三栏容器缺失');
+        } else {
+          const topDiff = Math.max(
+            Math.abs(left.top - center.top),
+            Math.abs(center.top - right.top)
+          );
+          const bottomDiff = Math.max(
+            Math.abs(left.bottom - center.bottom),
+            Math.abs(center.bottom - right.bottom)
+          );
+          if (topDiff > 2) {
+            problems.push(`Bento 三栏顶边未对齐: diff=${topDiff.toFixed(1)}px`);
+          }
+          if (bottomDiff > 2) {
+            problems.push(`Bento 三栏底边未对齐: diff=${bottomDiff.toFixed(1)}px`);
+          }
         }
       }
-      if (s && v && Math.abs(s.top - v.top) < 4) {
-        const diff2 = Math.abs(s.bottom - v.bottom);
-        if (diff2 > 2) {
-          problems.push(`Bento 第 2 行卡片底边未对齐: diff=${diff2.toFixed(1)}px`);
+      if (options.checkBentoSingleScreen) {
+        if (document.documentElement.scrollHeight > window.innerHeight + 2) {
+          problems.push(
+            `Bento 1440×900 超出一屏高度: scrollHeight=${document.documentElement.scrollHeight} > innerHeight=${window.innerHeight}`
+          );
         }
       }
     }
@@ -823,14 +837,30 @@ async function runDesktopFullMatrix(browser) {
   }
   await assertStateHealth(page, '1440/layer2-bento-atmosphere', collector, {
     checkBentoRowAlign: true,
+    checkBentoSingleScreen: true,
   });
   await maybeShot(page, '07-desktop-1440-bento-atmosphere.png');
 
-  // 新增/勾选/删除待办
+  // 待办输入框默认隐藏 -> + 展开 -> Enter 添加 -> Esc 收起 -> 勾选删除
+  const todoHiddenCount = await page.locator('.todo-input').count();
+  if (todoHiddenCount !== 0) {
+    recordIssue('1440/layer2-todo-hidden', `待办输入框应默认隐藏，实际=${todoHiddenCount}`);
+  } else {
+    recordPass('1440/layer2-todo-hidden');
+  }
+  await page.click('button[aria-label="添加待办"]');
+  await page.waitForSelector('.todo-input');
   await page.fill('.todo-input', 'QA 临时验证待办');
   await page.locator('.todo-input').press('Enter');
   const todoRow = page.locator('.todo-item', { hasText: 'QA 临时验证待办' });
   await todoRow.waitFor();
+  await page.locator('.todo-input').press('Escape');
+  await page.waitForTimeout(220);
+  if ((await page.locator('.todo-input').count()) !== 0) {
+    recordIssue('1440/layer2-todo-esc-close', '按 Esc 后待办输入框未收起');
+  } else {
+    recordPass('1440/layer2-todo-esc-close');
+  }
   await todoRow.locator('.todo-check').click();
   await assertStateHealth(page, '1440/layer2-todo-added', collector, {
     checkBentoRowAlign: true,
@@ -839,15 +869,60 @@ async function runDesktopFullMatrix(browser) {
   await todoRow.locator('.row-del').click();
   recordPass('1440/layer2-todo-crud');
 
-  // 新增/复制/删除片段
+  // 片段表单默认隐藏 -> + 展开新增 -> 整行点击复制 -> 分类筛选 -> 悬停删除
+  const snHiddenCount = await page.locator('.snippet-cmd-in').count();
+  if (snHiddenCount !== 0) {
+    recordIssue('1440/layer2-snippet-hidden', `片段表单应默认隐藏，实际=${snHiddenCount}`);
+  } else {
+    recordPass('1440/layer2-snippet-hidden');
+  }
+  await page.click('button[aria-label="新增片段"]');
+  await page.waitForSelector('.snippet-cmd-in');
   await page.fill('.snippet-label-in', 'QA 片段');
   await page.fill('.snippet-cmd-in', 'npm run qa');
   await page.locator('.snippet-cmd-in').press('Enter');
   const snRow = page.locator('.snippet-row', { hasText: 'QA 片段' });
   await snRow.waitFor();
-  await snRow.locator('button[title="复制片段"]').click();
+  await snRow.locator('.snippet-copy-hit').click();
+  await snRow.locator('.copied-badge').waitFor();
+  recordPass('1440/layer2-snippet-row-copy');
+
+  await page.locator('.filter-pill', { hasText: 'Prompt' }).click();
+  await page.waitForTimeout(120);
+  const promptFilterOk =
+    (await page.locator('.snippet-row', { hasText: '代码审阅 Prompt' }).count()) > 0 &&
+    (await page.locator('.snippet-row', { hasText: 'QA 片段' }).count()) === 0;
+  if (!promptFilterOk) {
+    recordIssue('1440/layer2-snippet-filter', 'Prompt 筛选未正确过滤命令片段');
+  } else {
+    recordPass('1440/layer2-snippet-filter');
+  }
+  await page.locator('.filter-pill', { hasText: '全部' }).click();
+  await snRow.waitFor();
+  await snRow.hover();
   await snRow.locator('button[title="删除片段"]').click();
   recordPass('1440/layer2-snippet-crud');
+
+  // Scratchpad 输入防抖持久化与刷新恢复校验
+  const scratchEl = page.locator('.scratchpad-input');
+  await scratchEl.fill('QA 草稿持久化验证 2026');
+  await scratchEl.blur();
+  await page.waitForTimeout(180);
+  const copyBtnDisabled = await page.locator('button[aria-label="复制草稿"]').isDisabled();
+  if (copyBtnDisabled) {
+    recordIssue('1440/layer2-scratchpad-copy-btn', '草稿非空时复制按钮应启用');
+  }
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.bento');
+  const restoredScratch = await page.locator('.scratchpad-input').inputValue();
+  if (restoredScratch !== 'QA 草稿持久化验证 2026') {
+    recordIssue('1440/layer2-scratchpad-persist', `刷新后草稿内容不符: ${restoredScratch}`);
+  } else {
+    recordPass('1440/layer2-scratchpad-persist');
+  }
+  await page.locator('.scratchpad-input').fill('');
+  await page.locator('.scratchpad-input').blur();
+  await page.waitForTimeout(180);
 
   // 暗色主题下验证 Bento 工作台
   await page.click('button[aria-label="打开偏好设置"]');
@@ -857,6 +932,7 @@ async function runDesktopFullMatrix(browser) {
   await page.waitForTimeout(320);
   await assertStateHealth(page, '1440/layer2-bento-dark', collector, {
     checkBentoRowAlign: true,
+    checkBentoSingleScreen: true,
   });
   await maybeShot(page, '08-desktop-1440-bento-dark.png');
 

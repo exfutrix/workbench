@@ -69,6 +69,21 @@ body {
   opacity: 1;
 }
 
+/* 深邃工作室工作台微弱极光氛围（衬托暗玻璃层级） */
+:root[data-theme='dark'][data-view='workspace']:not([data-focus-mode='on']):not([data-wallpaper='on']) body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 76% 66% at 50% 42%,
+    oklch(0.28 0.048 272 / 0.38) 0%,
+    oklch(0.22 0.025 268 / 0.16) 52%,
+    transparent 84%
+  );
+}
+
 ::selection {
   background: var(--selection-bg);
   color: var(--fg-primary);
@@ -171,8 +186,8 @@ textarea {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  padding: 18px 28px 40px;
-  max-width: 1180px;
+  padding: 18px 28px 28px;
+  max-width: 1256px;
   margin: 0 auto;
 }
 

@@ -68,11 +68,13 @@ export interface TodoItem {
   createdAt: number;
 }
 
+export type SnippetKind = 'command' | 'prompt';
+
 export interface SnippetItem {
   id: string;
   label: string;
   command: string;
-  kind?: 'cli' | 'prompt';
+  kind?: SnippetKind;
 }
 
 export interface ObsidianSettings {
@@ -119,6 +121,7 @@ export interface WorkbenchState {
   version: 3;
   milestone: Milestone;
   dailyFocus: string;
+  scratchpad: string;
   groups: Group[];
   folders: Folder[];
   shortcuts: ShortcutItem[];

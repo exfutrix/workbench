@@ -32,6 +32,7 @@ import type {
   IconStyle,
   SearchEngineId,
   ShortcutItem,
+  SnippetKind,
   ThemeId,
   ViewLayer,
   WorkbenchState,
@@ -1052,7 +1053,35 @@ class WorkbenchStore {
     this.showToast('已唤起 Obsidian Advanced URI');
   }
 
-  addSnippet(label: string, command: string, kind: 'cli' | 'prompt' = 'cli'): void {
+  setScratchpad(text: string): void {
+    this.data.scratchpad = text.slice(0, 50_000);
+    this.persist(false);
+  }
+
+  sendScratchpadToObsidian(): void {
+    const trimmed = this.data.scratchpad.trim();
+    if (!trimmed) {
+      this.showToast('草稿纸为空，暂无内容可发送');
+      return;
+    }
+    const payload = `\n\n## Workbench 随手草稿 (${todayIsoDate()})\n${trimmed}`;
+    const params = new URLSearchParams();
+    const { vault, dailyPath } = this.data.settings.obsidian;
+    if (vault) params.set('vault', vault);
+    if (dailyPath) {
+      params.set('filepath', dailyPath);
+    } else {
+      params.set('daily', 'true');
+    }
+    params.set('mode', 'append');
+    params.set('data', payload);
+
+    const uri = `obsidian://advanced-uri?${params.toString()}`;
+    window.location.href = uri;
+    this.showToast('已唤起 Obsidian Advanced URI');
+  }
+
+  addSnippet(label: string, command: string, kind: SnippetKind = 'command'): void {
     const cleanCmd = command.trim();
     if (!cleanCmd) return;
     const cleanLabel = label.trim() || (kind === 'prompt' ? 'Prompt' : '命令');
@@ -1064,6 +1093,23 @@ class WorkbenchStore {
     });
     this.persist();
     this.showToast(`已保存片段「${cleanLabel}」`);
+  }
+
+  updateSnippet(
+    id: string,
+    patch: { label: string; command: string; kind: SnippetKind }
+  ): void {
+    const target = this.data.snippets.find((s) => s.id === id);
+    if (!target) return;
+    const cleanCmd = patch.command.trim();
+    if (!cleanCmd) return;
+    const cleanLabel =
+      patch.label.trim() || (patch.kind === 'prompt' ? 'Prompt' : '命令');
+    target.label = cleanLabel;
+    target.command = cleanCmd;
+    target.kind = patch.kind;
+    this.persist();
+    this.showToast(`已更新片段「${cleanLabel}」`);
   }
 
   deleteSnippet(id: string): void {

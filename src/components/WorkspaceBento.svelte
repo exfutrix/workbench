@@ -1,25 +1,52 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import Flag from 'lucide-svelte/icons/flag';
   import Check from 'lucide-svelte/icons/check';
   import Plus from 'lucide-svelte/icons/plus';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import Copy from 'lucide-svelte/icons/copy';
   import Send from 'lucide-svelte/icons/send';
-  import ChevronDown from 'lucide-svelte/icons/chevron-down';
-  import ChevronRight from 'lucide-svelte/icons/chevron-right';
-  import ExternalLink from 'lucide-svelte/icons/external-link';
   import Server from 'lucide-svelte/icons/server';
+  import FileText from 'lucide-svelte/icons/file-text';
+  import Pencil from 'lucide-svelte/icons/pencil';
+  import ArrowUpRight from 'lucide-svelte/icons/arrow-up-right';
+  import X from 'lucide-svelte/icons/x';
+  import AppBrandIcon from './AppBrandIcon.svelte';
+  import { popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
+  import type { SnippetItem, SnippetKind } from '$lib/types';
 
   interface Props {
     onEditMilestone: () => void;
   }
 
+  type SnippetFilter = 'all' | SnippetKind;
+
   let { onEditMilestone }: Props = $props();
 
+  // 待办状态（默认隐藏输入框）
+  let todoComposerOpen = $state(false);
   let newTodo = $state('');
+  let todoInputEl = $state<HTMLInputElement | null>(null);
+
+  // 草稿纸状态（防抖自动持久化 + 失焦/销毁冲刷）
+  let scratchpadDraft = $state(store.data.scratchpad);
+  let scratchpadFocused = $state(false);
+  let scratchpadTimer: number | null = null;
+  let scratchpadCopied = $state(false);
+  let scratchpadCopyTimer: number | null = null;
+
+  // 片段库状态（筛选 + 默认隐藏新增/编辑表单 + 行内复制闪现）
+  let snippetFilter = $state<SnippetFilter>('all');
+  let snippetComposerOpen = $state(false);
+  let editingSnippetId = $state<string | null>(null);
+  let snippetKind = $state<SnippetKind>('command');
   let snippetLabel = $state('');
   let snippetCmd = $state('');
+  let snippetLabelEl = $state<HTMLInputElement | null>(null);
+  let snippetCmdEl = $state<HTMLTextAreaElement | null>(null);
+  let copiedSnippetId = $state<string | null>(null);
+  let copiedTimer: number | null = null;
 
   let milestoneStats = $derived.by(() => {
     const now = new Date();
@@ -36,271 +63,750 @@
   });
 
   let doneCount = $derived(store.data.todos.filter((t) => t.done).length);
+  let hasScratchpadText = $derived(scratchpadDraft.trim().length > 0);
+
   let projectLinks = $derived(
-    store.data.shortcuts.filter((s) => s.groupId === 'dev' || s.altUrl)
+    store.data.shortcuts
+      .filter((s) => s.groupId === 'dev' || Boolean(s.altUrl))
+      .sort((a, b) => a.order - b.order)
   );
+
+  let filteredSnippets = $derived.by(() => {
+    if (snippetFilter === 'all') return store.data.snippets;
+    return store.data.snippets.filter((sn) => {
+      const normalized: SnippetKind = sn.kind === 'prompt' ? 'prompt' : 'command';
+      return normalized === snippetFilter;
+    });
+  });
+
+  function formatHostHint(url: string, altUrl?: string): string {
+    if (altUrl) {
+      const portMatch = altUrl.match(/:(\d+)/);
+      if (portMatch) return `:${portMatch[1]}`;
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'obsidian:') return 'Vault';
+      return parsed.hostname.replace(/^www\./, '');
+    } catch {
+      return '';
+    }
+  }
+
+  // 同步外部存储变化（例如 Undo / Gist 同步拉取）到草稿纸
+  $effect(() => {
+    const ext = store.data.scratchpad;
+    if (!scratchpadFocused && ext !== scratchpadDraft) {
+      scratchpadDraft = ext;
+    }
+  });
+
+  // 卸载前清理定时器并冲刷未写入的草稿
+  $effect(() => {
+    return () => {
+      if (scratchpadTimer !== null) {
+        window.clearTimeout(scratchpadTimer);
+        scratchpadTimer = null;
+        if (scratchpadDraft !== store.data.scratchpad) {
+          store.setScratchpad(scratchpadDraft);
+        }
+      }
+      if (copiedTimer !== null) window.clearTimeout(copiedTimer);
+      if (scratchpadCopyTimer !== null) window.clearTimeout(scratchpadCopyTimer);
+    };
+  });
+
+  function handleScratchpadInput(e: Event) {
+    const value = (e.currentTarget as HTMLTextAreaElement).value;
+    scratchpadDraft = value;
+    if (scratchpadTimer !== null) window.clearTimeout(scratchpadTimer);
+    scratchpadTimer = window.setTimeout(() => {
+      scratchpadTimer = null;
+      store.setScratchpad(scratchpadDraft);
+    }, 280);
+  }
+
+  function flushScratchpad() {
+    scratchpadFocused = false;
+    if (scratchpadTimer !== null) {
+      window.clearTimeout(scratchpadTimer);
+      scratchpadTimer = null;
+    }
+    if (scratchpadDraft !== store.data.scratchpad) {
+      store.setScratchpad(scratchpadDraft);
+    }
+  }
+
+  async function copyScratchpad() {
+    if (!hasScratchpadText) return;
+    flushScratchpad();
+    await store.copyText(scratchpadDraft, '已复制草稿内容');
+    scratchpadCopied = true;
+    if (scratchpadCopyTimer !== null) window.clearTimeout(scratchpadCopyTimer);
+    scratchpadCopyTimer = window.setTimeout(() => {
+      scratchpadCopied = false;
+      scratchpadCopyTimer = null;
+    }, 1400);
+  }
+
+  function sendScratchpad() {
+    if (!hasScratchpadText) return;
+    flushScratchpad();
+    store.sendScratchpadToObsidian();
+  }
+
+  async function toggleTodoComposer() {
+    todoComposerOpen = !todoComposerOpen;
+    if (todoComposerOpen) {
+      await tick();
+      todoInputEl?.focus();
+    } else {
+      newTodo = '';
+    }
+  }
+
+  function closeTodoComposer() {
+    todoComposerOpen = false;
+    newTodo = '';
+  }
 
   function submitTodo(e: SubmitEvent) {
     e.preventDefault();
     if (!newTodo.trim()) return;
     store.addTodo(newTodo);
     newTodo = '';
+    todoInputEl?.focus();
   }
 
-  function submitSnippet(e: SubmitEvent) {
-    e.preventDefault();
-    if (!snippetCmd.trim()) return;
-    store.addSnippet(snippetLabel, snippetCmd);
+  function handleTodoKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeTodoComposer();
+    }
+  }
+
+  async function openNewSnippetComposer() {
+    if (snippetComposerOpen && editingSnippetId === null) {
+      closeSnippetComposer();
+      return;
+    }
+    editingSnippetId = null;
+    snippetKind = snippetFilter === 'prompt' ? 'prompt' : 'command';
     snippetLabel = '';
     snippetCmd = '';
+    snippetComposerOpen = true;
+    await tick();
+    snippetLabelEl?.focus();
+  }
+
+  async function openEditSnippet(sn: SnippetItem) {
+    editingSnippetId = sn.id;
+    snippetKind = sn.kind === 'prompt' ? 'prompt' : 'command';
+    snippetLabel = sn.label;
+    snippetCmd = sn.command;
+    snippetComposerOpen = true;
+    await tick();
+    snippetCmdEl?.focus();
+  }
+
+  function closeSnippetComposer() {
+    snippetComposerOpen = false;
+    editingSnippetId = null;
+    snippetLabel = '';
+    snippetCmd = '';
+  }
+
+  function submitSnippet(e?: SubmitEvent) {
+    e?.preventDefault();
+    if (!snippetCmd.trim()) return;
+    if (editingSnippetId) {
+      store.updateSnippet(editingSnippetId, {
+        label: snippetLabel,
+        command: snippetCmd,
+        kind: snippetKind,
+      });
+    } else {
+      store.addSnippet(snippetLabel, snippetCmd, snippetKind);
+    }
+    closeSnippetComposer();
+  }
+
+  function handleSnippetComposerKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSnippetComposer();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submitSnippet();
+    }
+  }
+
+  async function copySnippetRow(sn: SnippetItem) {
+    await store.copyText(sn.command, `已复制：${sn.label}`);
+    copiedSnippetId = sn.id;
+    if (copiedTimer !== null) window.clearTimeout(copiedTimer);
+    copiedTimer = window.setTimeout(() => {
+      copiedSnippetId = null;
+      copiedTimer = null;
+    }, 1400);
   }
 </script>
 
 <section class="bento" aria-label="个人工作台">
-  <!-- 卡片 1：项目封板里程碑 -->
-  <article class="card card-milestone">
-    <div class="card-head">
-      <div class="card-title-row">
-        <Flag size={15} strokeWidth={1.75} />
-        <h2>项目里程碑</h2>
+  <!-- 左栏：项目里程碑（情绪主卡）+ 项目与服务快切（2 列磁贴） -->
+  <div class="bento-col bento-col-left">
+    <article class="card card-milestone">
+      <div class="card-head compact-head">
+        <div class="card-title-row">
+          <Flag size={13} strokeWidth={1.85} />
+          <h2>项目里程碑</h2>
+        </div>
+        <button
+          type="button"
+          class="milestone-edit-btn"
+          onclick={onEditMilestone}
+        >
+          修改
+        </button>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm" onclick={onEditMilestone}>
-        修改
-      </button>
-    </div>
 
-    <div class="milestone-body">
-      <div class="milestone-number tabular">
-        {Math.abs(milestoneStats.remaining)}
-        <span class="milestone-unit">
-          {milestoneStats.remaining >= 0 ? '天后' : '天前'}
-        </span>
+      <div class="milestone-body">
+        <div class="milestone-number tabular">
+          {Math.abs(milestoneStats.remaining)}
+          <span class="milestone-unit">
+            {milestoneStats.remaining >= 0 ? '天后' : '天前'}
+          </span>
+        </div>
+        <div class="milestone-meta">
+          <strong class="milestone-title">{store.data.milestone.title}</strong>
+          <span class="milestone-date mono">{store.data.milestone.targetDate}</span>
+        </div>
       </div>
-      <div class="milestone-meta">
-        <strong>{store.data.milestone.title}</strong>
-        <span class="mono">{store.data.milestone.targetDate}</span>
+
+      <div class="milestone-foot">
+        <div class="progress-track" aria-label="里程碑进度">
+          <div class="progress-fill" style:width={`${milestoneStats.pct}%`}></div>
+        </div>
+        <div class="progress-meta mono">
+          <span>已推进</span>
+          <span>{milestoneStats.pct}%</span>
+        </div>
       </div>
-    </div>
+    </article>
 
-    <div class="progress-track" aria-label="里程碑进度">
-      <div class="progress-fill" style:width={`${milestoneStats.pct}%`}></div>
-    </div>
-  </article>
-
-  <!-- 卡片 2：今日重点待办（零横向滚动条 + Obsidian 显式导出） -->
-  <article class="card card-todos">
-    <div class="card-head">
-      <div class="card-title-row">
-        <h2>今日重点待办</h2>
-        <span class="count-badge mono">
-          {doneCount}/{store.data.todos.length}
-        </span>
+    <article class="card card-services">
+      <div class="card-head compact-head">
+        <div class="card-title-row">
+          <Server size={13} strokeWidth={1.85} />
+          <h2>项目与服务快切</h2>
+        </div>
+        <span class="count-pill mono">{projectLinks.length}</span>
       </div>
-      <button
-        type="button"
-        class="btn btn-sm"
-        onclick={() => store.sendTodosToObsidian()}
-        title="通过 obsidian://advanced-uri 追加到日记"
-      >
-        <Send size={13} strokeWidth={1.75} />
-        <span>发送至 Obsidian</span>
-      </button>
-    </div>
 
-    <form class="inline-form" onsubmit={submitTodo}>
-      <input
-        type="text"
-        class="field-input todo-input"
-        placeholder="添加重点待办，按回车保存..."
-        bind:value={newTodo}
-      />
-      <button type="submit" class="btn btn-primary btn-sm" aria-label="添加待办">
-        <Plus size={14} strokeWidth={1.75} />
-      </button>
-    </form>
-
-    <ul class="todo-list">
-      {#if store.data.todos.length === 0}
-        <li class="empty-hint">今天还没有待办，先记下一件最重要的事。</li>
-      {:else}
-        {#each store.data.todos as todo (todo.id)}
-          <li class="todo-item" class:done={todo.done}>
-            <button
-              type="button"
-              class="todo-check"
-              aria-label={todo.done ? '标记未完成' : '标记已完成'}
-              aria-pressed={todo.done}
-              onclick={() => store.toggleTodo(todo.id)}
-            >
-              {#if todo.done}
-                <Check size={12} strokeWidth={2.5} />
-              {/if}
-            </button>
-            <span class="todo-text">{todo.text}</span>
-            <button
-              type="button"
-              class="row-del"
-              aria-label="删除待办"
-              onclick={() => store.deleteTodo(todo.id)}
-            >
-              <Trash2 size={14} strokeWidth={1.75} />
-            </button>
-          </li>
-        {/each}
-      {/if}
-    </ul>
-  </article>
-
-  <!-- 卡片 3：高频命令与 Prompt 片段库 -->
-  <article class="card card-snippets">
-    <div class="card-head">
-      <div class="card-title-row">
-        <h2>高频命令与 Prompt 片段</h2>
-      </div>
-      <span class="muted-meta mono">{store.data.snippets.length} 条</span>
-    </div>
-
-    <ul class="snippet-list">
-      {#each store.data.snippets as sn (sn.id)}
-        <li class="snippet-row">
-          <div class="snippet-info">
-            <span class="snippet-label">{sn.label}</span>
-            <code class="snippet-code mono">{sn.command}</code>
-          </div>
-          <div class="snippet-actions">
-            <button
-              type="button"
-              class="icon-action"
-              title="复制片段"
-              aria-label={`复制 ${sn.label}`}
-              onclick={() => store.copyText(sn.command, `已复制：${sn.label}`)}
-            >
-              <Copy size={14} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              class="icon-action danger"
-              title="删除片段"
-              aria-label={`删除 ${sn.label}`}
-              onclick={() => store.deleteSnippet(sn.id)}
-            >
-              <Trash2 size={14} strokeWidth={1.75} />
-            </button>
-          </div>
-        </li>
-      {/each}
-    </ul>
-
-    <form class="snippet-form" onsubmit={submitSnippet}>
-      <input
-        type="text"
-        class="field-input snippet-label-in"
-        placeholder="标签（可选）"
-        bind:value={snippetLabel}
-      />
-      <input
-        type="text"
-        class="field-input snippet-cmd-in mono"
-        placeholder="新增命令或 Prompt 片段..."
-        bind:value={snippetCmd}
-      />
-      <button type="submit" class="btn btn-sm" aria-label="添加片段">
-        <Plus size={14} strokeWidth={1.75} />
-      </button>
-    </form>
-  </article>
-
-  <!-- 卡片 4：项目与服务快切（轻量可折叠） -->
-  <article class="card card-services">
-    <div class="card-head">
-      <button
-        type="button"
-        class="collapse-trigger"
-        aria-expanded={!store.data.settings.servicePanelCollapsed}
-        onclick={() => store.toggleServicePanel()}
-      >
-        {#if store.data.settings.servicePanelCollapsed}
-          <ChevronRight size={15} strokeWidth={1.75} />
-        {:else}
-          <ChevronDown size={15} strokeWidth={1.75} />
-        {/if}
-        <Server size={14} strokeWidth={1.75} />
-        <h2>项目与服务快切</h2>
-      </button>
-    </div>
-
-    {#if !store.data.settings.servicePanelCollapsed}
-      <p class="service-note">主地址 / 备用开发地址一键切换</p>
-      <ul class="service-list">
+      <div class="service-grid">
         {#each projectLinks as item (item.id)}
-          <li class="service-row">
-            <div class="service-name">
-              <span class="status-dot" aria-hidden="true"></span>
-              <span>{item.title}</span>
-            </div>
-            <div class="service-links">
+          <div class="service-tile" class:has-alt={Boolean(item.altUrl)}>
+            <button
+              type="button"
+              class="service-main"
+              onclick={() =>
+                store.openUrl(item.url, { newTab: true, shortcutId: item.id })}
+              title={`打开 ${item.title} 主地址`}
+            >
+              <span class="service-icon" aria-hidden="true">
+                <AppBrandIcon
+                  title={item.title}
+                  url={item.url}
+                  iconMode={item.iconMode}
+                  builtinIcon={item.builtinIcon}
+                  iconCacheKey={item.iconCacheKey}
+                  normalizedMode={item.normalizedMode}
+                  iconNeedsLightPlate={item.iconNeedsLightPlate}
+                  iconNeedsDarkPlate={item.iconNeedsDarkPlate}
+                  badgeColor={item.badgeColor}
+                  badgeText={item.badgeText}
+                  size={20}
+                />
+              </span>
+              <span class="service-copy">
+                <span class="service-name">{item.title}</span>
+                <span class="service-host mono">
+                  {formatHostHint(item.url, item.altUrl)}
+                </span>
+              </span>
+            </button>
+
+            {#if item.altUrl}
               <button
                 type="button"
-                class="chip-link"
-                onclick={() => store.openUrl(item.url, { newTab: true, shortcutId: item.id })}
+                class="service-alt-btn"
+                onclick={() =>
+                  store.openUrl(item.altUrl!, { newTab: true, shortcutId: item.id })}
+                title={`打开备用地址 ${item.altUrl}`}
+                aria-label={`打开 ${item.title} 备用地址`}
               >
-                主地址
-                <ExternalLink size={11} strokeWidth={1.75} />
+                <span>备址</span>
+                <ArrowUpRight size={10} strokeWidth={2} />
               </button>
-              {#if item.altUrl}
+            {/if}
+          </div>
+        {/each}
+      </div>
+    </article>
+  </div>
+
+  <!-- 中栏：今日重点待办 + 随手草稿纸 Scratchpad -->
+  <div class="bento-col bento-col-center">
+    <article class="card card-todos">
+      <div class="card-head">
+        <div class="card-title-row">
+          <h2>今日重点待办</h2>
+          <span class="count-pill mono">
+            {doneCount}/{store.data.todos.length}
+          </span>
+        </div>
+        <div class="head-actions">
+          <button
+            type="button"
+            class="mini-action-btn"
+            onclick={() => store.sendTodosToObsidian()}
+            title="通过 obsidian://advanced-uri 追加到日记"
+            aria-label="发送至 Obsidian"
+          >
+            <Send size={12} strokeWidth={1.85} />
+            <span>发至 OB</span>
+          </button>
+          <button
+            type="button"
+            class="mini-icon-btn"
+            class:is-open={todoComposerOpen}
+            onclick={toggleTodoComposer}
+            aria-label="添加待办"
+            aria-expanded={todoComposerOpen}
+            title={todoComposerOpen ? '收起输入框 (Esc)' : '添加待办'}
+          >
+            {#if todoComposerOpen}
+              <X size={14} strokeWidth={1.9} />
+            {:else}
+              <Plus size={14} strokeWidth={2} />
+            {/if}
+          </button>
+        </div>
+      </div>
+
+      {#if todoComposerOpen}
+        <form
+          class="todo-composer"
+          onsubmit={submitTodo}
+          transition:popSoft={{ duration: 180, y: -4, scale: 0.985 }}
+        >
+          <input
+            bind:this={todoInputEl}
+            type="text"
+            class="field-input todo-input"
+            placeholder="输入重点待办，回车保存，Esc 收起..."
+            bind:value={newTodo}
+            onkeydown={handleTodoKeydown}
+          />
+          <button type="submit" class="btn btn-primary btn-xs" aria-label="保存待办">
+            添加
+          </button>
+        </form>
+      {/if}
+
+      <ul class="todo-list">
+        {#if store.data.todos.length === 0}
+          <li class="empty-hint">暂无待办，点右上角 + 记下一件最重要的事。</li>
+        {:else}
+          {#each store.data.todos as todo (todo.id)}
+            <li class="todo-item" class:done={todo.done}>
+              <button
+                type="button"
+                class="todo-check"
+                aria-label={todo.done ? '标记未完成' : '标记已完成'}
+                aria-pressed={todo.done}
+                onclick={() => store.toggleTodo(todo.id)}
+              >
+                {#if todo.done}
+                  <Check size={11} strokeWidth={2.6} />
+                {/if}
+              </button>
+              <span class="todo-text">{todo.text}</span>
+              <button
+                type="button"
+                class="row-del"
+                aria-label="删除待办"
+                onclick={() => store.deleteTodo(todo.id)}
+              >
+                <Trash2 size={13} strokeWidth={1.8} />
+              </button>
+            </li>
+          {/each}
+        {/if}
+      </ul>
+    </article>
+
+    <article class="card card-scratchpad">
+      <div class="card-head compact-head">
+        <div class="card-title-row">
+          <FileText size={13} strokeWidth={1.85} />
+          <h2>随手草稿纸</h2>
+        </div>
+        <div class="head-actions">
+          <span class="char-count mono">{scratchpadDraft.length} 字</span>
+          <button
+            type="button"
+            class="mini-icon-btn"
+            onclick={copyScratchpad}
+            disabled={!hasScratchpadText}
+            title="一键复制草稿"
+            aria-label="复制草稿"
+          >
+            {#if scratchpadCopied}
+              <Check size={13} strokeWidth={2.2} />
+            {:else}
+              <Copy size={13} strokeWidth={1.8} />
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="mini-action-btn"
+            onclick={sendScratchpad}
+            disabled={!hasScratchpadText}
+            title="发送草稿至 Obsidian 日记"
+            aria-label="发送草稿至 Obsidian"
+          >
+            <Send size={12} strokeWidth={1.85} />
+            <span>发至 OB</span>
+          </button>
+        </div>
+      </div>
+
+      <textarea
+        class="scratchpad-input mono"
+        rows="5"
+        placeholder="随手粘贴报错日志、临时想法或代码片段，自动保存..."
+        value={scratchpadDraft}
+        oninput={handleScratchpadInput}
+        onfocus={() => (scratchpadFocused = true)}
+        onblur={flushScratchpad}
+      ></textarea>
+    </article>
+  </div>
+
+  <!-- 右栏：整列高频命令与 Prompt 片段库 -->
+  <div class="bento-col bento-col-right">
+    <article class="card card-snippets">
+      <div class="card-head">
+        <div class="snippet-filter" role="tablist" aria-label="片段分类筛选">
+          {#each [
+            { id: 'all', label: '全部' },
+            { id: 'command', label: '命令' },
+            { id: 'prompt', label: 'Prompt' },
+          ] as tab (tab.id)}
+            <button
+              type="button"
+              role="tab"
+              class="filter-pill"
+              class:active={snippetFilter === tab.id}
+              aria-selected={snippetFilter === tab.id}
+              onclick={() => (snippetFilter = tab.id as SnippetFilter)}
+            >
+              {tab.label}
+            </button>
+          {/each}
+        </div>
+        <button
+          type="button"
+          class="mini-icon-btn"
+          class:is-open={snippetComposerOpen}
+          onclick={openNewSnippetComposer}
+          aria-label="新增片段"
+          aria-expanded={snippetComposerOpen}
+          title={snippetComposerOpen ? '收起表单 (Esc)' : '新增片段'}
+        >
+          {#if snippetComposerOpen}
+            <X size={14} strokeWidth={1.9} />
+          {:else}
+            <Plus size={14} strokeWidth={2} />
+          {/if}
+        </button>
+      </div>
+
+      {#if snippetComposerOpen}
+        <form
+          class="snippet-composer"
+          onsubmit={submitSnippet}
+          transition:popSoft={{ duration: 180, y: -4, scale: 0.985 }}
+        >
+          <div class="composer-top-row">
+            <div class="kind-switch" role="group" aria-label="片段类型">
+              <button
+                type="button"
+                class="kind-pill"
+                class:active={snippetKind === 'command'}
+                onclick={() => (snippetKind = 'command')}
+              >
+                命令
+              </button>
+              <button
+                type="button"
+                class="kind-pill"
+                class:active={snippetKind === 'prompt'}
+                onclick={() => (snippetKind = 'prompt')}
+              >
+                Prompt
+              </button>
+            </div>
+            <input
+              bind:this={snippetLabelEl}
+              type="text"
+              class="field-input snippet-label-in"
+              placeholder="标题标签"
+              bind:value={snippetLabel}
+              onkeydown={handleSnippetComposerKeydown}
+            />
+          </div>
+          <textarea
+            bind:this={snippetCmdEl}
+            class="field-input snippet-cmd-in mono"
+            rows="2"
+            placeholder={snippetKind === 'prompt'
+              ? '输入 Prompt 内容，Enter 保存 / Shift+Enter 换行...'
+              : '输入命令，Enter 保存...'}
+            bind:value={snippetCmd}
+            onkeydown={handleSnippetComposerKeydown}
+          ></textarea>
+          <div class="composer-foot">
+            <span class="composer-hint">Esc 取消</span>
+            <div class="composer-btns">
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs"
+                onclick={closeSnippetComposer}
+              >
+                取消
+              </button>
+              <button type="submit" class="btn btn-primary btn-xs">
+                {editingSnippetId ? '保存' : '添加'}
+              </button>
+            </div>
+          </div>
+        </form>
+      {/if}
+
+      <ul class="snippet-list">
+        {#if filteredSnippets.length === 0}
+          <li class="empty-hint">
+            当前分类暂无片段，点击右上角 + 添加一条。
+          </li>
+        {:else}
+          {#each filteredSnippets as sn (sn.id)}
+            <li
+              class="snippet-row"
+              class:is-copied={copiedSnippetId === sn.id}
+            >
+              <button
+                type="button"
+                class="snippet-copy-hit"
+                onclick={() => copySnippetRow(sn)}
+                title={`点击复制：${sn.label}`}
+              >
+                <span class="snippet-meta">
+                  <span class="snippet-label">{sn.label}</span>
+                  {#if copiedSnippetId === sn.id}
+                    <span class="copied-badge">✓ 已复制</span>
+                  {:else}
+                    <span class="kind-dot mono">
+                      {sn.kind === 'prompt' ? 'PROMPT' : 'CMD'}
+                    </span>
+                  {/if}
+                </span>
+                <code class="snippet-code mono">{sn.command}</code>
+              </button>
+              <div class="snippet-hover-actions">
                 <button
                   type="button"
-                  class="chip-link alt"
-                  onclick={() => store.openUrl(item.altUrl!, { newTab: true, shortcutId: item.id })}
+                  class="icon-action"
+                  title="编辑片段"
+                  aria-label={`编辑 ${sn.label}`}
+                  onclick={() => openEditSnippet(sn)}
                 >
-                  备用地址
-                  <ExternalLink size={11} strokeWidth={1.75} />
+                  <Pencil size={12} strokeWidth={1.85} />
                 </button>
-              {/if}
-            </div>
-          </li>
-        {/each}
+                <button
+                  type="button"
+                  class="icon-action danger"
+                  title="删除片段"
+                  aria-label={`删除 ${sn.label}`}
+                  onclick={() => store.deleteSnippet(sn.id)}
+                >
+                  <Trash2 size={12} strokeWidth={1.85} />
+                </button>
+              </div>
+            </li>
+          {/each}
+        {/if}
       </ul>
-    {/if}
-  </article>
+    </article>
+  </div>
 </section>
 
 <style>
   .bento {
     width: 100%;
-    max-width: 1060px;
+    max-width: 1160px;
     display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 18px;
+    grid-template-columns: minmax(256px, 3.35fr) minmax(350px, 5fr) minmax(276px, 3.65fr);
+    gap: 14px;
     align-items: stretch;
   }
 
-  .card {
+  .bento-col {
     display: flex;
     flex-direction: column;
-    background: var(--bg-surface);
-    border: 1px solid var(--card-border);
-    border-radius: var(--r-card);
-    box-shadow: var(--shadow-card);
-    padding: 24px 26px;
+    gap: 14px;
     min-width: 0;
   }
 
+  .bento-col-right {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* 苹果级通透毛玻璃层（Apple Vibrancy） */
+  .card {
+    display: flex;
+    flex-direction: column;
+    background: oklch(1 0 0 / 0.66);
+    backdrop-filter: blur(24px) saturate(1.45);
+    -webkit-backdrop-filter: blur(24px) saturate(1.45);
+    border: 1px solid oklch(1 0 0 / 0.72);
+    border-radius: 22px;
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.85),
+      0 12px 32px -12px oklch(0.35 0.04 265 / 0.08);
+    padding: 18px 20px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  :global(:root[data-theme='dark']) .card {
+    background: oklch(0.20 0.015 265 / 0.62);
+    backdrop-filter: blur(24px) saturate(1.35);
+    -webkit-backdrop-filter: blur(24px) saturate(1.35);
+    border-color: oklch(1 0 0 / 0.10);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.10),
+      0 16px 38px -12px rgba(0, 0, 0, 0.50);
+  }
+
+  :global(:root[data-theme='paper']) .card {
+    background: oklch(0.99 0.005 82 / 0.72);
+    border-color: oklch(1 0 0 / 0.66);
+  }
+
+  :global(:root[data-theme='apple']) .card {
+    background: oklch(1 0 0 / 0.70);
+    border-color: oklch(1 0 0 / 0.78);
+  }
+
+  /* 左上情绪主卡：液态玻璃折射主锚点 */
   .card-milestone {
-    grid-column: span 5;
+    flex: 0 0 auto;
+    position: relative;
+    background: linear-gradient(
+      138deg,
+      oklch(0.945 0.044 240 / 0.54) 0%,
+      oklch(0.966 0.026 266 / 0.48) 52%,
+      oklch(0.942 0.046 290 / 0.56) 100%
+    );
+    backdrop-filter: blur(26px) saturate(1.65);
+    -webkit-backdrop-filter: blur(26px) saturate(1.65);
+    border-color: oklch(1 0 0 / 0.82);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.94),
+      inset 0 -1px 0 oklch(0.84 0.04 268 / 0.22),
+      0 14px 36px -12px oklch(0.45 0.06 268 / 0.14);
   }
 
-  .card-todos {
-    grid-column: span 7;
-    overflow-x: hidden;
+  .card-milestone::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      128deg,
+      oklch(1 0 0 / 0.36) 0%,
+      oklch(1 0 0 / 0.04) 42%,
+      transparent 68%
+    );
+    pointer-events: none;
   }
 
-  .card-snippets {
-    grid-column: span 7;
+  .card-milestone > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  :global(:root[data-theme='dark']) .card-milestone {
+    background: linear-gradient(
+      142deg,
+      oklch(0.27 0.048 244 / 0.54) 0%,
+      oklch(0.22 0.036 270 / 0.50) 56%,
+      oklch(0.26 0.052 292 / 0.56) 100%
+    );
+    border-color: oklch(0.85 0.06 268 / 0.16);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.16),
+      inset 0 -1px 0 oklch(0.65 0.08 272 / 0.12),
+      0 18px 40px -12px rgba(0, 0, 0, 0.58);
+  }
+
+  :global(:root[data-theme='dark']) .card-milestone::before {
+    background: linear-gradient(
+      128deg,
+      oklch(0.9 0.04 250 / 0.12) 0%,
+      transparent 48%
+    );
+  }
+
+  :global(:root[data-theme='paper']) .card-milestone {
+    background: linear-gradient(
+      140deg,
+      oklch(0.975 0.024 72 / 0.64) 0%,
+      oklch(0.958 0.026 42 / 0.62) 100%
+    );
+    border-color: oklch(1 0 0 / 0.72);
+  }
+
+  :global(:root[data-theme='apple']) .card-milestone {
+    background: linear-gradient(
+      140deg,
+      oklch(0.972 0.022 238 / 0.62) 0%,
+      oklch(0.956 0.026 254 / 0.60) 100%
+    );
+    border-color: oklch(1 0 0 / 0.84);
   }
 
   .card-services {
-    grid-column: span 5;
+    flex: 1 1 auto;
+  }
+
+  .card-todos {
+    flex: 0 0 auto;
+  }
+
+  .card-scratchpad {
+    flex: 1 1 auto;
+  }
+
+  .card-snippets {
+    flex: 1 1 auto;
   }
 
   .card-head {
@@ -308,111 +814,439 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
+    flex-shrink: 0;
+  }
+
+  .compact-head {
+    margin-bottom: 10px;
   }
 
   .card-title-row {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    color: var(--fg-muted);
+    min-width: 0;
+  }
+
+  /* 杂志编辑风眉标（Kicker） */
+  h2 {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--fg-secondary);
+    white-space: nowrap;
+  }
+
+  .count-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 18px;
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: var(--r-pill);
+    background: oklch(1 0 0 / 0.52);
+    border: 1px solid var(--border-hairline);
+    color: var(--fg-muted);
+    font-size: 0.65625rem;
+    font-weight: 600;
+  }
+
+  :global(:root[data-theme='dark']) .count-pill {
+    background: oklch(1 0 0 / 0.07);
+    border-color: oklch(1 0 0 / 0.08);
+  }
+
+  .head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mini-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 9px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg-secondary);
+    font-size: 0.71875rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
+      border-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
+  }
+
+  .mini-action-btn:hover:not(:disabled) {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
     color: var(--fg-primary);
   }
 
-  h2 {
-    margin: 0;
-    font-size: 0.9375rem;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+  .mini-action-btn:active:not(:disabled) {
+    transform: scale(0.97);
   }
 
-  .btn-sm {
-    height: 30px;
-    padding: 0 10px;
-    font-size: 0.78125rem;
-    border-radius: 8px;
+  .mini-action-btn:disabled {
+    opacity: 0.56;
+    cursor: not-allowed;
   }
 
-  .count-badge,
-  .muted-meta {
-    font-size: 0.75rem;
-    color: var(--fg-muted);
-  }
-
-  /* Milestone */
-  .milestone-body {
-    flex: 1;
-    display: flex;
+  .mini-icon-btn {
+    width: 26px;
+    height: 26px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: var(--bg-subtle);
+    color: var(--fg-secondary);
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
+    padding: 0;
+    flex-shrink: 0;
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      border-color var(--dur-mid) var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
+  }
+
+  .mini-icon-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--fg-primary);
+  }
+
+  .mini-icon-btn.is-open {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: transparent;
+  }
+
+  .mini-icon-btn:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+
+  .mini-icon-btn:disabled {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
+
+  .btn-xs {
+    height: 28px;
+    padding: 0 11px;
+    font-size: 0.75rem;
+    border-radius: 7px;
+    white-space: nowrap;
+  }
+
+  /* 1. 里程碑情绪主卡 */
+  .milestone-edit-btn {
+    height: 24px;
+    padding: 0 9px;
+    border: none;
+    border-radius: var(--r-pill);
+    background: rgba(255, 255, 255, 0.56);
+    color: var(--fg-secondary);
+    font-size: 0.71875rem;
+    font-weight: 500;
+    opacity: 0;
+    transition:
+      opacity var(--dur-mid) var(--ease-smooth),
+      background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth);
+  }
+
+  :global(:root[data-theme='dark']) .milestone-edit-btn {
+    background: rgba(255, 255, 255, 0.10);
+    color: var(--fg-primary);
+  }
+
+  .card-milestone:hover .milestone-edit-btn,
+  .card-milestone:focus-within .milestone-edit-btn {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .milestone-edit-btn {
+      opacity: 1;
+    }
+  }
+
+  .milestone-edit-btn:hover {
+    background: var(--bg-surface);
+    color: var(--fg-primary);
+  }
+
+  .milestone-body {
+    display: flex;
+    align-items: flex-end;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: 18px;
+    margin: 4px 0 16px;
   }
 
   .milestone-number {
-    font-family: var(--font-serif);
-    font-size: 3.25rem;
-    font-weight: 500;
+    font-family: var(--font-display);
+    font-size: 3.5rem;
+    font-weight: 300;
     line-height: 1;
+    letter-spacing: -0.04em;
     color: var(--fg-primary);
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
   }
 
   .milestone-unit {
     font-family: var(--font-sans);
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
     font-weight: 500;
-    color: var(--fg-muted);
-    margin-left: 4px;
+    letter-spacing: 0.01em;
+    color: var(--fg-secondary);
   }
 
   .milestone-meta {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 2px;
-    font-size: 0.8125rem;
+    gap: 5px;
+    min-width: 0;
+    text-align: right;
+  }
+
+  .milestone-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--fg-primary);
+    letter-spacing: -0.01em;
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .milestone-date {
+    display: inline-flex;
+    align-items: center;
+    height: 19px;
+    padding: 0 7px;
+    border-radius: var(--r-pill);
+    background: oklch(1 0 0 / 0.46);
+    border: 1px solid oklch(1 0 0 / 0.62);
+    font-size: 0.6875rem;
     color: var(--fg-secondary);
   }
 
+  :global(:root[data-theme='dark']) .milestone-date {
+    background: oklch(1 0 0 / 0.07);
+    border-color: oklch(1 0 0 / 0.10);
+  }
+
+  .milestone-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
   .progress-track {
-    margin-top: auto;
     width: 100%;
-    height: 3px;
+    height: 4px;
     border-radius: 999px;
-    background: var(--bg-subtle);
+    background: rgba(15, 23, 42, 0.08);
     overflow: hidden;
+  }
+
+  :global(:root[data-theme='dark']) .progress-track {
+    background: rgba(255, 255, 255, 0.11);
   }
 
   .progress-fill {
     height: 100%;
     background: var(--accent);
     border-radius: 999px;
+    transition: width 320ms var(--ease-smooth);
   }
 
-  /* Todos（严格零横向滚动条） */
-  .inline-form {
+  .progress-meta {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.6875rem;
+    color: var(--fg-muted);
+  }
+
+  /* 2. 项目与服务快切：紧凑 2 列浅玻璃磁贴 */
+  .service-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+    align-content: start;
+    overflow-y: auto;
+  }
+
+  .service-tile {
+    position: relative;
+    border-radius: 14px;
+    border: 1px solid oklch(1 0 0 / 0.62);
+    background: oklch(1 0 0 / 0.48);
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.68);
+    min-width: 0;
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
+      border-color var(--dur-mid) var(--ease-smooth),
+      box-shadow var(--dur-mid) var(--ease-smooth),
+      transform 140ms var(--ease-smooth);
+  }
+
+  :global(:root[data-theme='dark']) .service-tile {
+    background: oklch(1 0 0 / 0.045);
+    border-color: oklch(1 0 0 / 0.08);
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.06);
+  }
+
+  .service-tile:hover {
+    background: oklch(1 0 0 / 0.76);
+    border-color: oklch(1 0 0 / 0.88);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.90),
+      0 6px 18px -8px oklch(0.35 0.05 265 / 0.14);
+    transform: translateY(-1px);
+  }
+
+  :global(:root[data-theme='dark']) .service-tile:hover {
+    background: oklch(1 0 0 / 0.085);
+    border-color: oklch(1 0 0 / 0.15);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.12),
+      0 8px 20px -8px rgba(0, 0, 0, 0.45);
+  }
+
+  .service-main {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 10px 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
     gap: 8px;
-    margin-bottom: 12px;
+    text-align: left;
+    color: var(--fg-primary);
+    min-width: 0;
+  }
+
+  .service-tile.has-alt .service-main {
+    padding-bottom: 12px;
+  }
+
+  .service-main:active {
+    transform: scale(0.975);
+  }
+
+  .service-icon {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .service-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .service-name {
+    font-size: 0.78125rem;
+    font-weight: 600;
+    color: var(--fg-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .service-host {
+    font-size: 0.65625rem;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-right: 36px;
+  }
+
+  .service-alt-btn {
+    position: absolute;
+    right: 7px;
+    bottom: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: none;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.65625rem;
+    font-weight: 600;
+    line-height: 1;
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
+  }
+
+  .service-alt-btn:hover {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .service-alt-btn:active {
+    transform: scale(0.94);
+  }
+
+  /* 3. 今日重点待办（默认隐藏输入框） */
+  .todo-composer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-shrink: 0;
   }
 
   .todo-input {
     flex: 1;
     min-width: 0;
-    height: 36px;
-    font-size: 0.84375rem;
+    height: 32px;
+    font-size: 0.8125rem;
     background: var(--bg-subtle);
-    border-color: transparent;
+    border-color: var(--border-hairline);
+    padding: 0 10px;
   }
 
   .todo-list {
     flex: 1;
+    min-height: 0;
     list-style: none;
     margin: 0;
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    max-height: 240px;
+    max-height: 220px;
     overflow-y: auto;
     overflow-x: hidden;
   }
@@ -422,11 +1256,26 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 9px 10px;
-    border-radius: 10px;
-    border: none;
+    padding: 8px 8px;
+    border-radius: 12px;
     min-width: 0;
     transition: background-color var(--dur-mid) var(--ease-out);
+  }
+
+  .todo-item::after {
+    content: '';
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 0;
+    height: 1px;
+    background: var(--list-divider);
+    pointer-events: none;
+  }
+
+  .todo-item:last-child::after,
+  .todo-item:hover::after {
+    opacity: 0;
   }
 
   .todo-item:hover {
@@ -434,8 +1283,8 @@
   }
 
   .todo-check {
-    width: 18px;
-    height: 18px;
+    width: 17px;
+    height: 17px;
     flex-shrink: 0;
     border-radius: 5px;
     border: 1.5px solid var(--border-strong);
@@ -445,6 +1294,9 @@
     justify-content: center;
     color: var(--accent-fg);
     padding: 0;
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
+      border-color var(--dur-mid) var(--ease-smooth);
   }
 
   .todo-item.done .todo-check {
@@ -456,6 +1308,7 @@
     flex: 1;
     min-width: 0;
     font-size: 0.875rem;
+    font-weight: 500;
     color: var(--fg-primary);
     overflow-wrap: anywhere;
   }
@@ -473,8 +1326,11 @@
     padding: 4px;
     border-radius: 6px;
     display: inline-flex;
-    transition: opacity var(--dur-mid) var(--ease-out),
-      color var(--dur-mid) var(--ease-out);
+    flex-shrink: 0;
+    transition:
+      opacity var(--dur-mid) var(--ease-out),
+      color var(--dur-mid) var(--ease-out),
+      background-color var(--dur-mid) var(--ease-out);
   }
 
   .todo-item:hover .row-del,
@@ -484,38 +1340,180 @@
 
   .row-del:hover {
     color: var(--danger);
+    background: var(--danger-soft);
   }
 
-  .empty-hint {
-    padding: 16px 8px;
-    text-align: center;
+  /* 4. 随手草稿纸 Scratchpad */
+  .char-count {
+    font-size: 0.6875rem;
     color: var(--fg-muted);
-    font-size: 0.8125rem;
+    white-space: nowrap;
   }
 
-  /* Snippets（无套娃灰框：透明行 + 发丝分割线） */
+  .scratchpad-input {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 112px;
+    max-height: 260px;
+    resize: none;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--fg-primary);
+    font-size: 0.8125rem;
+    line-height: 1.65;
+    padding: 2px 0;
+    box-shadow: none;
+  }
+
+  .scratchpad-input::placeholder {
+    color: var(--fg-muted);
+    opacity: 0.85;
+  }
+
+  /* 5. 右栏整列：高频命令与 Prompt 片段库 */
+  .snippet-filter {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--bg-subtle);
+    gap: 2px;
+  }
+
+  .filter-pill {
+    height: 24px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth),
+      box-shadow var(--dur-mid) var(--ease-smooth);
+  }
+
+  .filter-pill:hover {
+    color: var(--fg-primary);
+  }
+
+  .filter-pill.active {
+    background: var(--bg-active-pill);
+    color: var(--fg-active-pill);
+    box-shadow: var(--shadow-pill);
+  }
+
+  .snippet-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    margin-bottom: 12px;
+    border-radius: 12px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-hairline);
+    flex-shrink: 0;
+  }
+
+  .composer-top-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .kind-switch {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    flex-shrink: 0;
+  }
+
+  .kind-pill {
+    height: 22px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .kind-pill.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .snippet-label-in {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    font-size: 0.78125rem;
+    background: var(--bg-surface);
+    border-color: var(--border-hairline);
+    padding: 0 9px;
+  }
+
+  .snippet-cmd-in {
+    width: 100%;
+    min-width: 0;
+    min-height: 60px;
+    resize: vertical;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    background: var(--bg-surface);
+    border-color: var(--border-hairline);
+    padding: 8px 10px;
+  }
+
+  .composer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .composer-hint {
+    font-size: 0.6875rem;
+    color: var(--fg-muted);
+  }
+
+  .composer-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
   .snippet-list {
     flex: 1;
+    min-height: 0;
     list-style: none;
-    margin: 0 0 16px;
+    margin: 0;
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 0;
+    max-height: 440px;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
 
   .snippet-row {
     position: relative;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 11px 10px;
-    border-radius: 10px;
-    background: transparent;
-    border: none;
+    border-radius: 12px;
     min-width: 0;
-    transition: background-color var(--dur-mid) var(--ease-out);
+    transition:
+      background-color var(--dur-mid) var(--ease-out),
+      box-shadow var(--dur-mid) var(--ease-smooth);
   }
 
   .snippet-row::after {
@@ -530,7 +1528,8 @@
   }
 
   .snippet-row:last-child::after,
-  .snippet-row:hover::after {
+  .snippet-row:hover::after,
+  .snippet-row.is-copied::after {
     opacity: 0;
   }
 
@@ -538,52 +1537,152 @@
     background: var(--list-row-hover);
   }
 
-  .snippet-info {
-    flex: 1;
+  .snippet-row.is-copied {
+    background: oklch(0.76 0.08 242 / 0.16);
+    box-shadow: inset 0 0 0 1px oklch(0.66 0.11 245 / 0.28);
+  }
+
+  :global(:root[data-theme='dark']) .snippet-row.is-copied {
+    background: oklch(0.66 0.10 242 / 0.20);
+    box-shadow: inset 0 0 0 1px oklch(0.74 0.095 240 / 0.34);
+  }
+
+  .snippet-copy-hit {
+    width: 100%;
     min-width: 0;
+    border: none;
+    background: transparent;
+    padding: 8px 10px;
+    text-align: left;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
+    color: var(--fg-primary);
+    cursor: pointer;
+  }
+
+  .snippet-copy-hit:active {
+    transform: scale(0.99);
+  }
+
+  .snippet-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .snippet-row:hover .kind-dot,
+  .snippet-row:focus-within .kind-dot {
+    opacity: 0;
+  }
+
+  .snippet-row:hover .copied-badge,
+  .snippet-row:focus-within .copied-badge {
+    padding-right: 54px;
   }
 
   .snippet-label {
     font-size: 0.75rem;
-    color: var(--fg-muted);
     font-weight: 500;
-  }
-
-  .snippet-code {
-    font-size: 0.8125rem;
-    color: var(--fg-primary);
+    color: var(--fg-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .snippet-actions {
+  .kind-dot {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    height: 17px;
+    padding: 0 6px;
+    border-radius: var(--r-pill);
+    background: oklch(1 0 0 / 0.50);
+    border: 1px solid var(--border-hairline);
+    font-size: 0.6rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--fg-muted);
+    flex-shrink: 0;
+    transition: opacity var(--dur-mid) var(--ease-smooth);
+  }
+
+  :global(:root[data-theme='dark']) .kind-dot {
+    background: oklch(1 0 0 / 0.065);
+    border-color: oklch(1 0 0 / 0.08);
+  }
+
+  .copied-badge {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: var(--accent);
+    white-space: nowrap;
     flex-shrink: 0;
   }
 
-  .icon-action {
-    width: 28px;
-    height: 28px;
-    border: none;
+  .snippet-code {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.48;
+    color: var(--fg-primary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+
+  .snippet-hover-actions {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    padding: 2px;
     border-radius: 7px;
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-pill);
+    transition: opacity var(--dur-mid) var(--ease-smooth);
+  }
+
+  .snippet-row:hover .snippet-hover-actions,
+  .snippet-row:focus-within .snippet-hover-actions {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .snippet-hover-actions {
+      opacity: 1;
+    }
+
+    .snippet-meta {
+      padding-right: 54px;
+    }
+
+    .row-del {
+      opacity: 1;
+    }
+  }
+
+  .icon-action {
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 5px;
     background: transparent;
-    color: var(--fg-secondary);
+    color: var(--fg-muted);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background-color var(--dur-mid) var(--ease-smooth),
+    padding: 0;
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
       color var(--dur-mid) var(--ease-smooth),
       transform 120ms var(--ease-smooth);
-  }
-
-  .icon-action:active {
-    transform: scale(0.975);
   }
 
   .icon-action:hover {
@@ -596,161 +1695,65 @@
     background: var(--danger-soft);
   }
 
-  .snippet-form {
-    display: flex;
-    gap: 8px;
+  .icon-action:active {
+    transform: scale(0.94);
   }
 
-  .snippet-label-in {
-    width: 112px;
-    flex-shrink: 0;
-    height: 36px;
-    font-size: 0.8125rem;
-    background: var(--bg-subtle);
-    border-color: transparent;
-  }
-
-  .snippet-cmd-in {
-    flex: 1;
-    min-width: 0;
-    height: 36px;
-    font-size: 0.8125rem;
-    background: var(--bg-subtle);
-    border-color: transparent;
-  }
-
-  /* Services quick switch card（无套娃灰框：透明行 + 发丝分割线） */
-  .collapse-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border: none;
-    background: transparent;
-    color: var(--fg-primary);
-    padding: 0;
-  }
-
-  .service-note {
-    margin: 0 0 10px;
-    font-size: 0.78125rem;
-    line-height: 1.5;
+  .empty-hint {
+    padding: 20px 8px;
+    text-align: center;
     color: var(--fg-muted);
+    font-size: 0.78125rem;
   }
 
-  .service-list {
-    flex: 1;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0;
+  /* 响应式：平板 2 栏，移动端 1 栏 */
+  @media (max-width: 1119px) {
+    .bento {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .bento-col-right {
+      grid-column: 1 / -1;
+    }
+
+    .card-snippets {
+      min-height: 280px;
+    }
+
+    .snippet-list {
+      max-height: 360px;
+    }
   }
 
-  .service-row {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 11px 10px;
-    border-radius: 10px;
-    border: none;
-    background: transparent;
-    transition: background-color var(--dur-mid) var(--ease-out);
-  }
+  @media (max-width: 767px) {
+    .bento {
+      grid-template-columns: minmax(0, 1fr);
+    }
 
-  .service-row::after {
-    content: '';
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 0;
-    height: 1px;
-    background: var(--list-divider);
-    pointer-events: none;
-  }
+    .bento-col-right {
+      grid-column: auto;
+    }
 
-  .service-row:last-child::after,
-  .service-row:hover::after {
-    opacity: 0;
-  }
+    .card {
+      padding: 18px;
+    }
 
-  .service-row:hover {
-    background: var(--list-row-hover);
-  }
-
-  .service-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    min-width: 0;
-  }
-
-  .status-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--fg-muted);
-    opacity: 0.65;
-    flex-shrink: 0;
-  }
-
-  .service-links {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    flex-shrink: 0;
-  }
-
-  .chip-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    border: 1px solid var(--border-hairline);
-    background: transparent;
-    color: var(--fg-secondary);
-    font-size: 0.71875rem;
-    font-weight: 500;
-    transition: border-color var(--dur-mid) var(--ease-smooth),
-      color var(--dur-mid) var(--ease-smooth),
-      transform 120ms var(--ease-smooth);
-  }
-
-  .chip-link:active {
-    transform: scale(0.975);
-  }
-
-  .chip-link:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .chip-link.alt {
-    color: var(--accent);
-    background: var(--accent-soft);
-    border-color: transparent;
-  }
-
-  @media (max-width: 900px) {
-    .card-milestone,
     .card-todos,
-    .card-snippets,
-    .card-services {
-      grid-column: span 12;
+    .card-scratchpad,
+    .card-services,
+    .card-snippets {
+      flex: 0 0 auto;
+      min-height: auto;
     }
 
-    .snippet-form {
-      flex-wrap: wrap;
+    .todo-list {
+      flex: 0 0 auto;
+      max-height: 280px;
     }
 
-    .snippet-label-in {
-      width: 100%;
+    .scratchpad-input {
+      flex: 0 0 auto;
+      min-height: 140px;
     }
   }
 </style>

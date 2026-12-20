@@ -27,6 +27,7 @@ const LEGACY_STATE_KEY = 'workbench_v2_state';
 const DB_NAME = 'workbench-db';
 const DB_VERSION = 3;
 const MAX_SNAPSHOTS = 90;
+const MAX_SCRATCHPAD_LEN = 50_000;
 
 const VALID_THEMES = new Set<ThemeId>(['atmosphere', 'paper', 'dark', 'apple']);
 const SAFE_PROTOCOLS = new Set([
@@ -385,6 +386,10 @@ function hydrateState(raw: unknown): WorkbenchState {
       ),
     },
     dailyFocus: typeof src.dailyFocus === 'string' ? src.dailyFocus : '',
+    scratchpad:
+      typeof src.scratchpad === 'string'
+        ? src.scratchpad.slice(0, MAX_SCRATCHPAD_LEN)
+        : '',
     groups,
     folders: Array.isArray(src.folders) ? src.folders : [],
     shortcuts,
@@ -403,7 +408,7 @@ function hydrateState(raw: unknown): WorkbenchState {
             id: String(sn.id || `sn-${idx}-${Date.now()}`),
             label: String(sn.label || '命令'),
             command: String(sn.command || ''),
-            kind: sn.kind === 'prompt' ? 'prompt' : 'cli',
+            kind: sn.kind === 'prompt' ? 'prompt' : 'command',
           }))
         : defaults.snippets,
     settings: {

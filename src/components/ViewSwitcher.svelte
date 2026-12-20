@@ -47,12 +47,26 @@
     left: 0;
     width: 50%;
     border-radius: var(--r-pill);
-    background: var(--bg-active-pill);
-    border: 1px solid var(--card-border);
-    box-shadow: var(--shadow-pill);
+    background: oklch(1 0 0 / 0.66);
+    backdrop-filter: blur(24px) saturate(1.45);
+    -webkit-backdrop-filter: blur(24px) saturate(1.45);
+    border: 1px solid oklch(1 0 0 / 0.74);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.88),
+      0 8px 24px -8px oklch(0.35 0.04 265 / 0.12);
     pointer-events: none;
     z-index: 0;
     transition: transform 240ms var(--ease-smooth);
+  }
+
+  :global(:root[data-theme='dark']) .active-thumb {
+    background: oklch(0.26 0.016 265 / 0.64);
+    backdrop-filter: blur(24px) saturate(1.35);
+    -webkit-backdrop-filter: blur(24px) saturate(1.35);
+    border: 1px solid oklch(1 0 0 / 0.12);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.14),
+      0 10px 26px -8px rgba(0, 0, 0, 0.56);
   }
 
   .active-thumb.is-workspace {

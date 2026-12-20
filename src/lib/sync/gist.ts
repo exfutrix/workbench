@@ -45,6 +45,7 @@ type SyncPayloadData = {
   version: 3;
   milestone: WorkbenchState['milestone'];
   dailyFocus: string;
+  scratchpad: string;
   groups: Group[];
   folders: Folder[];
   shortcuts: Array<
@@ -174,6 +175,7 @@ export function stripForSync(state: WorkbenchState): SyncPayloadData {
     version: 3,
     milestone: { ...state.milestone },
     dailyFocus: state.dailyFocus,
+    scratchpad: state.scratchpad,
     groups: state.groups.map((g) => ({ ...g })),
     folders: state.folders.map((f) => ({ ...f })),
     shortcuts: state.shortcuts.map((sc) => {
@@ -416,6 +418,7 @@ export function smartMergeStates(
 
   return hydrateState({
     ...primary,
+    scratchpad: primary.scratchpad || secondary.scratchpad,
     groups,
     folders,
     shortcuts,
