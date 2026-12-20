@@ -190,6 +190,13 @@ class WorkbenchStore {
     this.persist(false);
   }
 
+  setGithubUsername(username: string): void {
+    const clean = username.trim().replace(/^@/, '').slice(0, 39);
+    if (this.data.settings.githubUsername === clean) return;
+    this.data.settings.githubUsername = clean;
+    this.persist(false);
+  }
+
   resetWallpaperAccent(): void {
     this.data.settings.wallpaper.accentColor = null;
     syncAppearanceSnapshot(this.data.settings);

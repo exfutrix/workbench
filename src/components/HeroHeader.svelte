@@ -4,10 +4,11 @@
   import X from 'lucide-svelte/icons/x';
   import { popSoft } from '$lib/motion';
   import { searchPalette } from '$lib/search';
-  import { executePaletteItem, loadAuthorizedOpenTabs } from '$lib/searchActions';
+  import { executePaletteItem } from '$lib/searchActions';
+  import { isExtensionEnvironment } from '$lib/storage';
   import { store } from '$lib/store.svelte';
   import type { OpenTabInfo, PaletteItem } from '$lib/types';
-  import SearchDropdownList from './SearchDropdownList.svelte';
+  import type SearchDropdownListType from './SearchDropdownList.svelte';
 
   interface Props {
     onEditMilestone: () => void;
@@ -22,9 +23,100 @@
   let activeIndex = $state(0);
   let dropdownOpen = $state(false);
   let openTabs = $state<OpenTabInfo[]>([]);
+  let teleportTabs = $state<PaletteItem[]>([]);
+  let teleportBookmarks = $state<PaletteItem[]>([]);
+  let teleportCanPrompt = $state(false);
+  let teleportSeq = 0;
+  let DropdownComp = $state<typeof SearchDropdownListType | null>(null);
+  let dropdownLoading: Promise<void> | null = null;
   let isNarrow = $state(false);
   let inputEl = $state<HTMLInputElement | null>(null);
   let wrapEl = $state<HTMLDivElement | null>(null);
+
+  function ensureDropdown(): void {
+    if (DropdownComp || dropdownLoading) return;
+    dropdownLoading = import('./SearchDropdownList.svelte').then((mod) => {
+      DropdownComp = mod.default;
+      dropdownLoading = null;
+    });
+  }
+
+  async function refreshTeleportState(): Promise<void> {
+    if (!isExtensionEnvironment()) {
+      teleportCanPrompt = false;
+      return;
+    }
+    try {
+      const mod = await import('$lib/teleport');
+      const perm = await mod.getTeleportPermissionState();
+      teleportCanPrompt = perm.supported && !perm.allGranted;
+    } catch {
+      teleportCanPrompt = false;
+    }
+  }
+
+  async function runTeleportSearch(rawQuery: string): Promise<void> {
+    if (!isExtensionEnvironment()) {
+      teleportTabs = [];
+      teleportBookmarks = [];
+      return;
+    }
+    const q = rawQuery.trim();
+    if (!q || q.startsWith('>')) {
+      teleportTabs = [];
+      teleportBookmarks = [];
+      return;
+    }
+    const seq = ++teleportSeq;
+    try {
+      const mod = await import('$lib/teleport');
+      const [perm, res] = await Promise.all([
+        mod.getTeleportPermissionState(),
+        mod.searchBrowserTeleport(q),
+      ]);
+      if (seq !== teleportSeq) return;
+      teleportCanPrompt = perm.supported && !perm.allGranted;
+      teleportTabs = res.tabs;
+      teleportBookmarks = res.bookmarks;
+    } catch {
+      if (seq !== teleportSeq) return;
+      teleportTabs = [];
+      teleportBookmarks = [];
+    }
+  }
+
+  async function handleEnableTeleport(): Promise<void> {
+    if (!isExtensionEnvironment()) return;
+    try {
+      const mod = await import('$lib/teleport');
+      const perm = await mod.requestTeleportPermissions();
+      teleportCanPrompt = perm.supported && !perm.allGranted;
+      if (perm.tabs || perm.bookmarks) {
+        store.showToast('已开启标签页与书签瞬移');
+        if (query.trim().length > 0) {
+          void runTeleportSearch(query);
+        }
+      }
+    } catch {
+      // 忽略取消授权
+    }
+    inputEl?.focus();
+  }
+
+  // 空闲预取搜索下拉组件，保持 0ms 开合且不占首屏包体
+  $effect(() => {
+    if (typeof window === 'undefined') return;
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(() => ensureDropdown(), { timeout: 800 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => ensureDropdown(), 400);
+    return () => window.clearTimeout(timer);
+  });
 
   $effect(() => {
     const timer = setInterval(() => {
@@ -63,7 +155,30 @@
       : { mode: 'search' as const, activeBadge: '', isLocalOnly: false, items: [] }
   );
 
-  let flatItems = $derived(searchResult.items);
+  let flatItems = $derived.by(() => {
+    const base = searchResult.items;
+    if (!hasQuery || query.trim().startsWith('>')) return base;
+    if (teleportTabs.length === 0 && teleportBookmarks.length === 0) return base;
+    const pinnedAliases = base.filter((it) => it.isExactAlias);
+    const seenTabIds = new Set(teleportTabs.map((t) => t.tabId));
+    const seenUrls = new Set(
+      [...pinnedAliases, ...teleportTabs, ...teleportBookmarks].map((it) =>
+        (it.url || '').replace(/\/+$/, '').toLowerCase()
+      )
+    );
+    const rest = base.filter((it) => {
+      if (it.isExactAlias) return false;
+      if (it.kind === 'open-tab' && seenTabIds.has(it.tabId)) return false;
+      if (
+        (it.kind === 'open-tab' || it.kind === 'bookmark') &&
+        seenUrls.has((it.url || '').replace(/\/+$/, '').toLowerCase())
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return [...pinnedAliases, ...teleportTabs, ...teleportBookmarks, ...rest];
+  });
 
   $effect(() => {
     if (activeIndex >= flatItems.length) {
@@ -77,16 +192,17 @@
   );
 
   export function focusSearch(initial?: string): void {
+    ensureDropdown();
     if (initial !== undefined) {
       query = initial;
       activeIndex = 0;
       dropdownOpen = initial.trim().length > 0;
+      if (initial.trim().length > 0) void runTeleportSearch(initial);
     } else if (query.trim().length > 0) {
       dropdownOpen = true;
+      void runTeleportSearch(query);
     }
-    void loadAuthorizedOpenTabs().then((tabs) => {
-      openTabs = tabs;
-    });
+    void refreshTeleportState();
     queueMicrotask(() => {
       inputEl?.focus();
       const len = inputEl?.value.length ?? 0;
@@ -106,9 +222,12 @@
   }
 
   function resetSearch(blur = false): void {
+    teleportSeq++;
     query = '';
     activeIndex = 0;
     dropdownOpen = false;
+    teleportTabs = [];
+    teleportBookmarks = [];
     if (blur) {
       inputEl?.blur();
     }
@@ -263,14 +382,18 @@
           : '输入短码、中文拼音、算式，或按 > 执行命令...'}
         bind:value={query}
         onfocus={() => {
-          void loadAuthorizedOpenTabs().then((tabs) => {
-            openTabs = tabs;
-          });
-          if (query.trim().length > 0) dropdownOpen = true;
+          ensureDropdown();
+          void refreshTeleportState();
+          if (query.trim().length > 0) {
+            dropdownOpen = true;
+            void runTeleportSearch(query);
+          }
         }}
         oninput={() => {
+          ensureDropdown();
           activeIndex = 0;
           dropdownOpen = query.trim().length > 0;
+          void runTeleportSearch(query);
         }}
         onkeydown={handleInputKeydown}
       />
@@ -296,15 +419,17 @@
       {/if}
     </div>
 
-    {#if showDropdown}
+    {#if showDropdown && DropdownComp}
       <div
         class="inline-dropdown-anchor"
         in:popSoft={{ duration: 220, y: -4, scale: 0.97 }}
         out:popSoft={{ duration: 160, y: -4, scale: 0.98 }}
       >
-        <SearchDropdownList
+        <DropdownComp
           items={flatItems}
           {activeIndex}
+          showTeleportPrompt={teleportCanPrompt && !query.trim().startsWith('>')}
+          onEnableTeleport={() => void handleEnableTeleport()}
           onHover={(i) => {
             activeIndex = i;
           }}

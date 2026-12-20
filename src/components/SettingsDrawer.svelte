@@ -29,6 +29,9 @@
   let activeTab = $state<'basic' | 'full'>('basic');
   let vault = $state('');
   let dailyPath = $state('');
+  let githubUsername = $state('');
+  let teleportGranted = $state(false);
+  let teleportSupported = $state(false);
   let wpBlur = $state(6);
   let wpDim = $state(28);
   let wpBusy = $state(false);
@@ -73,17 +76,42 @@
     if (!silent) store.showToast('同步配置已安全保存至本地');
   }
 
+  async function loadTeleportStatusLazy() {
+    if (!isExtensionEnvironment()) {
+      teleportSupported = false;
+      teleportGranted = false;
+      return;
+    }
+    const mod = await import('$lib/teleport');
+    const perm = await mod.getTeleportPermissionState();
+    teleportSupported = perm.supported;
+    teleportGranted = perm.allGranted;
+  }
+
+  async function enableTeleportFromSettings() {
+    if (!isExtensionEnvironment()) return;
+    const mod = await import('$lib/teleport');
+    const perm = await mod.requestTeleportPermissions();
+    teleportSupported = perm.supported;
+    teleportGranted = perm.allGranted;
+    if (perm.allGranted) {
+      store.showToast('已开启标签页与书签瞬移');
+    }
+  }
+
   $effect(() => {
     if (open) {
       activeTab = initialTab;
       vault = store.data.settings.obsidian.vault;
       dailyPath = store.data.settings.obsidian.dailyPath;
+      githubUsername = store.data.settings.githubUsername || '';
       wpBlur = store.data.settings.wallpaper.blur;
       wpDim = store.data.settings.wallpaper.dim;
       resetArmed = false;
       void store.refreshStorageDiagnostics();
       if (initialTab === 'full') {
         void loadSyncFieldsLazy();
+        void loadTeleportStatusLazy();
       }
     }
   });
@@ -91,6 +119,7 @@
   $effect(() => {
     if (open && activeTab === 'full' && !syncLoaded) {
       void loadSyncFieldsLazy();
+      void loadTeleportStatusLazy();
     }
   });
 
@@ -109,6 +138,12 @@
   function saveObsidian() {
     store.updateObsidianSettings(vault, dailyPath);
     store.showToast('Obsidian 配置已保存');
+  }
+
+  function saveGithubUsername() {
+    const clean = githubUsername.trim().replace(/^@/, '').slice(0, 39);
+    githubUsername = clean;
+    store.setGithubUsername(clean);
   }
 
   async function handleWallpaperUpload(e: Event) {
@@ -557,6 +592,41 @@
                 {formatSyncTime(syncLastAt)}{syncEtag ? ' · ETag 已缓存' : ''}
               </span>
             </div>
+          </section>
+
+          <!-- 工作台与活数据 -->
+          <section class="setting-sec">
+            <h3>工作台与活数据</h3>
+            <div class="field">
+              <label class="field-label" for="gh-username">GitHub 用户名（可选 · 14 天活跃微热力条）</label>
+              <input
+                id="gh-username"
+                class="field-input mono"
+                type="text"
+                placeholder="例如：exfutrix（留空关闭）"
+                bind:value={githubUsername}
+                onblur={saveGithubUsername}
+              />
+              <p class="sec-hint">
+                无需 Token，仅拉取公开动态并本地缓存 30 分钟；接口限流或离线时静默降级。
+              </p>
+            </div>
+            {#if teleportSupported}
+              <div class="teleport-row">
+                <div class="teleport-meta">
+                  <span class="teleport-title">开启标签页与书签瞬移</span>
+                  <span class="sec-hint">按需申请 tabs / bookmarks 可选权限</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  onclick={() => void enableTeleportFromSettings()}
+                  disabled={teleportGranted}
+                >
+                  {teleportGranted ? '已开启' : '授权开启'}
+                </button>
+              </div>
+            {/if}
           </section>
 
           <!-- Obsidian 配置 -->
@@ -1153,5 +1223,34 @@
   .sync-status {
     font-size: 0.6875rem;
     color: var(--fg-muted);
+  }
+
+  .teleport-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-hairline);
+  }
+
+  .teleport-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .teleport-title {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--fg-primary);
+  }
+
+  .teleport-meta .sec-hint {
+    margin: 0;
   }
 </style>

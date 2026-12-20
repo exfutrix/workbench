@@ -465,6 +465,10 @@ function hydrateState(raw: unknown): WorkbenchState {
         typeof settingsSrc.customCss === 'string'
           ? settingsSrc.customCss.slice(0, MAX_CUSTOM_CSS_LEN)
           : '',
+      githubUsername:
+        typeof settingsSrc.githubUsername === 'string'
+          ? settingsSrc.githubUsername.trim().replace(/^@/, '').slice(0, 39)
+          : '',
     },
     updatedAt: typeof src.updatedAt === 'number' ? src.updatedAt : Date.now(),
   };

@@ -490,6 +490,12 @@ async function runDesktopFullMatrix(browser) {
       await maybeShot(page, tc.shot);
     }
   }
+  const teleportBarCountWeb = await page.locator('.dd-teleport-bar').count();
+  if (teleportBarCountWeb !== 0) {
+    recordIssue('1440/teleport-hidden-web', `Web 静态版不应显示瞬移授权条，实际=${teleportBarCountWeb}`);
+  } else {
+    recordPass('1440/teleport-hidden-web');
+  }
   const inlineFirstDesc = await page.locator('.hero-search-input').getAttribute('aria-activedescendant');
   await page.keyboard.press('ArrowDown');
   const inlineSecondDesc = await page.locator('.hero-search-input').getAttribute('aria-activedescendant');
@@ -840,6 +846,74 @@ async function runDesktopFullMatrix(browser) {
     checkBentoSingleScreen: true,
   });
   await maybeShot(page, '07-desktop-1440-bento-atmosphere.png');
+
+  // 本地服务存活点样式与刷新校验（仅本地地址显示 6px 圆点，dist-web 零报错）
+  const dotMeta = await page.evaluate(() => {
+    const tiles = [...document.querySelectorAll('.service-tile')];
+    const dots = tiles
+      .filter((el) => el.querySelector('.service-status-dot'))
+      .map((el) => el.querySelector('.service-name')?.textContent?.trim() || '');
+    const firstDot = document.querySelector('.service-status-dot')?.getBoundingClientRect();
+    return {
+      dots,
+      w: firstDot?.width || 0,
+      h: firstDot?.height || 0,
+    };
+  });
+  if (
+    dotMeta.dots.length !== 2 ||
+    !dotMeta.dots.includes('PeakTome') ||
+    !dotMeta.dots.includes('SupportOps-Agent') ||
+    Math.abs(dotMeta.w - 6) > 1 ||
+    Math.abs(dotMeta.h - 6) > 1
+  ) {
+    recordIssue('1440/layer2-service-dots', JSON.stringify(dotMeta));
+  } else {
+    recordPass('1440/layer2-service-dots');
+  }
+  await page.click('button[aria-label="刷新本地服务状态"]');
+  await page.waitForTimeout(180);
+  await assertStateHealth(page, '1440/layer2-service-refresh', collector);
+
+  // GitHub 14 天活跃微热力条（mock API 响应，校验 14 格渲染且不破坏三栏底边齐整度）
+  const mockNowIso = new Date().toISOString();
+  await page.route('https://api.github.com/users/exfutrix/events/public*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        { type: 'PushEvent', created_at: mockNowIso, payload: { size: 3 } },
+      ]),
+    });
+  });
+  await page.click('button[aria-label="打开偏好设置"]');
+  await page.waitForTimeout(260);
+  await page.locator('.drawer-tabs button', { hasText: '完整' }).click();
+  await page.waitForSelector('#gh-username');
+  await page.fill('#gh-username', 'exfutrix');
+  await page.locator('#gh-username').blur();
+  await page.click('button[aria-label="关闭设置"]');
+  await page.waitForSelector('.gh-heatmap');
+  await page.waitForTimeout(220);
+  const ghCellCount = await page.locator('.gh-cell').count();
+  if (ghCellCount !== 14) {
+    recordIssue('1440/layer2-github-heatmap', `热力条应为 14 格，实际=${ghCellCount}`);
+  } else {
+    recordPass('1440/layer2-github-heatmap');
+  }
+  await assertStateHealth(page, '1440/layer2-bento-with-heatmap', collector, {
+    checkBentoRowAlign: true,
+    checkBentoSingleScreen: true,
+  });
+  // 清理 mock 用户名保持后续巡检干净
+  await page.click('button[aria-label="打开偏好设置"]');
+  await page.waitForTimeout(260);
+  await page.locator('.drawer-tabs button', { hasText: '完整' }).click();
+  await page.fill('#gh-username', '');
+  await page.locator('#gh-username').blur();
+  await page.click('button[aria-label="关闭设置"]');
+  await page.waitForTimeout(200);
+  await page.unroute('https://api.github.com/users/exfutrix/events/public*');
 
   // 待办输入框默认隐藏 -> + 展开 -> Enter 添加 -> Esc 收起 -> 勾选删除
   const todoHiddenCount = await page.locator('.todo-input').count();

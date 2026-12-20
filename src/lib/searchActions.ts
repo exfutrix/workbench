@@ -3,31 +3,10 @@ import { store } from './store.svelte';
 import type { OpenTabInfo, PaletteItem } from './types';
 
 export async function loadAuthorizedOpenTabs(): Promise<OpenTabInfo[]> {
-  if (
-    !isExtensionEnvironment() ||
-    typeof chrome === 'undefined' ||
-    !chrome.permissions?.contains ||
-    !chrome.tabs?.query
-  ) {
-    return [];
-  }
+  if (!isExtensionEnvironment()) return [];
   try {
-    const granted = await chrome.permissions.contains({ permissions: ['tabs'] });
-    if (!granted) return [];
-    const tabs = await chrome.tabs.query({});
-    return tabs
-      .filter(
-        (t) =>
-          typeof t.id === 'number' &&
-          typeof t.url === 'string' &&
-          (t.url.startsWith('https://') || t.url.startsWith('http://'))
-      )
-      .map((t) => ({
-        id: t.id!,
-        windowId: t.windowId,
-        title: (t.title || t.url || '').trim(),
-        url: t.url!,
-      }));
+    const mod = await import('./teleport');
+    return await mod.queryAuthorizedOpenTabs();
   } catch {
     return [];
   }

@@ -10,8 +10,16 @@
   import FileText from 'lucide-svelte/icons/file-text';
   import Pencil from 'lucide-svelte/icons/pencil';
   import ArrowUpRight from 'lucide-svelte/icons/arrow-up-right';
+  import RefreshCw from 'lucide-svelte/icons/refresh-cw';
   import X from 'lucide-svelte/icons/x';
   import AppBrandIcon from './AppBrandIcon.svelte';
+  import {
+    fetchGithub14DayActivity,
+    isLocalServiceUrl,
+    probeLocalServices,
+    type GithubActivitySummary,
+    type ServiceHealth,
+  } from '$lib/liveData';
   import { popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { SnippetItem, SnippetKind } from '$lib/types';
@@ -65,11 +73,74 @@
   let doneCount = $derived(store.data.todos.filter((t) => t.done).length);
   let hasScratchpadText = $derived(scratchpadDraft.trim().length > 0);
 
+  // 活数据状态：本地服务探测 + GitHub 14 天活跃微热力条
+  let serviceHealth = $state<Record<string, ServiceHealth>>({});
+  let probingServices = $state(false);
+  let githubActivity = $state<GithubActivitySummary | null>(null);
+  let probeController: AbortController | null = null;
+
   let projectLinks = $derived(
     store.data.shortcuts
       .filter((s) => s.groupId === 'dev' || Boolean(s.altUrl))
       .sort((a, b) => a.order - b.order)
   );
+
+  let localServiceTargets = $derived.by(() =>
+    projectLinks
+      .map((item) => {
+        const probeUrl = isLocalServiceUrl(item.altUrl)
+          ? item.altUrl!
+          : isLocalServiceUrl(item.url)
+            ? item.url
+            : null;
+        return probeUrl ? { id: item.id, url: probeUrl } : null;
+      })
+      .filter((x): x is { id: string; url: string } => x !== null)
+  );
+
+  let localServiceIdSet = $derived(new Set(localServiceTargets.map((t) => t.id)));
+
+  async function runServiceProbe() {
+    probeController?.abort();
+    const targets = localServiceTargets;
+    if (targets.length === 0) {
+      serviceHealth = {};
+      probingServices = false;
+      return;
+    }
+    const ctrl = new AbortController();
+    probeController = ctrl;
+    probingServices = true;
+    const res = await probeLocalServices(targets, ctrl.signal);
+    if (ctrl.signal.aborted) return;
+    serviceHealth = res;
+    probingServices = false;
+  }
+
+  $effect(() => {
+    const _key = localServiceTargets.map((t) => `${t.id}:${t.url}`).join('|');
+    void runServiceProbe();
+    return () => {
+      probeController?.abort();
+    };
+  });
+
+  $effect(() => {
+    const username = (store.data.settings.githubUsername || '').trim();
+    if (!username) {
+      githubActivity = null;
+      return;
+    }
+    const ctrl = new AbortController();
+    void fetchGithub14DayActivity(username, ctrl.signal).then((summary) => {
+      if (!ctrl.signal.aborted) {
+        githubActivity = summary;
+      }
+    });
+    return () => {
+      ctrl.abort();
+    };
+  });
 
   let filteredSnippets = $derived.by(() => {
     if (snippetFilter === 'all') return store.data.snippets;
@@ -296,6 +367,24 @@
           <span>{milestoneStats.pct}%</span>
         </div>
       </div>
+
+      {#if store.data.settings.githubUsername && githubActivity}
+        <div class="gh-heatmap" aria-label="GitHub 近 14 天公开活跃度">
+          <div class="gh-meta mono">
+            <span class="gh-user">@{githubActivity.username} · 近 14 天</span>
+            <span class="gh-total">{githubActivity.total} 次</span>
+          </div>
+          <div class="gh-cells">
+            {#each githubActivity.days as day (day.date)}
+              <span
+                class="gh-cell"
+                data-level={day.level}
+                title={`${day.date} · ${day.count} 次公开动态`}
+              ></span>
+            {/each}
+          </div>
+        </div>
+      {/if}
     </article>
 
     <article class="card card-services">
@@ -304,12 +393,37 @@
           <Server size={13} strokeWidth={1.85} />
           <h2>项目与服务快切</h2>
         </div>
-        <span class="count-pill mono">{projectLinks.length}</span>
+        <div class="head-actions">
+          <span class="count-pill mono">{projectLinks.length}</span>
+          {#if localServiceTargets.length > 0}
+            <button
+              type="button"
+              class="mini-icon-btn service-refresh-btn"
+              class:is-spinning={probingServices}
+              aria-label="刷新本地服务状态"
+              title="刷新本地服务状态"
+              onclick={() => void runServiceProbe()}
+            >
+              <RefreshCw size={12} strokeWidth={1.9} />
+            </button>
+          {/if}
+        </div>
       </div>
 
       <div class="service-grid">
         {#each projectLinks as item (item.id)}
           <div class="service-tile" class:has-alt={Boolean(item.altUrl)}>
+            {#if localServiceIdSet.has(item.id)}
+              <span
+                class="service-status-dot"
+                class:is-up={serviceHealth[item.id] === 'up'}
+                class:is-down={serviceHealth[item.id] !== 'up'}
+                title={serviceHealth[item.id] === 'up'
+                  ? '本地服务在线'
+                  : '本地服务未启动或演示环境已跳过探测'}
+                aria-label={serviceHealth[item.id] === 'up' ? '服务在线' : '服务离线'}
+              ></span>
+            {/if}
             <button
               type="button"
               class="service-main"
@@ -1217,6 +1331,137 @@
 
   .service-alt-btn:active {
     transform: scale(0.94);
+  }
+
+  /* 本地服务存活呼吸绿点（仅本地地址显示） */
+  .service-status-dot {
+    position: absolute;
+    top: 9px;
+    right: 9px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .service-status-dot.is-up {
+    background: oklch(0.68 0.16 154);
+    box-shadow: 0 0 0 2px oklch(0.68 0.16 154 / 0.22);
+    animation: status-breathe 2.4s ease-in-out infinite;
+  }
+
+  .service-status-dot.is-down {
+    background: var(--fg-muted);
+    opacity: 0.34;
+  }
+
+  @keyframes status-breathe {
+    0%,
+    100% {
+      opacity: 1;
+      box-shadow: 0 0 0 2px oklch(0.68 0.16 154 / 0.24);
+    }
+    50% {
+      opacity: 0.65;
+      box-shadow: 0 0 0 4px oklch(0.68 0.16 154 / 0.06);
+    }
+  }
+
+  .service-refresh-btn.is-spinning :global(svg) {
+    animation: spin-soft 720ms linear infinite;
+  }
+
+  @keyframes spin-soft {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .service-status-dot.is-up,
+    .service-refresh-btn.is-spinning :global(svg) {
+      animation: none;
+    }
+  }
+
+  /* GitHub 14 天活跃微热力条 */
+  .gh-heatmap {
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid var(--list-divider);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .gh-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.65625rem;
+    color: var(--fg-muted);
+  }
+
+  .gh-user {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .gh-total {
+    flex-shrink: 0;
+  }
+
+  .gh-cells {
+    display: grid;
+    grid-template-columns: repeat(14, minmax(0, 1fr));
+    gap: 3px;
+  }
+
+  .gh-cell {
+    height: 9px;
+    border-radius: 3px;
+    background: oklch(0.2 0.02 260 / 0.07);
+    border: 1px solid oklch(1 0 0 / 0.48);
+  }
+
+  .gh-cell[data-level='1'] {
+    background: oklch(0.76 0.07 240 / 0.42);
+  }
+
+  .gh-cell[data-level='2'] {
+    background: oklch(0.66 0.11 245 / 0.56);
+  }
+
+  .gh-cell[data-level='3'] {
+    background: oklch(0.56 0.13 258 / 0.72);
+  }
+
+  .gh-cell[data-level='4'] {
+    background: oklch(0.49 0.145 272 / 0.88);
+  }
+
+  :global(:root[data-theme='dark']) .gh-cell {
+    background: oklch(1 0 0 / 0.07);
+    border-color: oklch(1 0 0 / 0.06);
+  }
+
+  :global(:root[data-theme='dark']) .gh-cell[data-level='1'] {
+    background: oklch(0.52 0.08 240 / 0.45);
+  }
+
+  :global(:root[data-theme='dark']) .gh-cell[data-level='2'] {
+    background: oklch(0.60 0.10 245 / 0.62);
+  }
+
+  :global(:root[data-theme='dark']) .gh-cell[data-level='3'] {
+    background: oklch(0.68 0.11 255 / 0.78);
+  }
+
+  :global(:root[data-theme='dark']) .gh-cell[data-level='4'] {
+    background: oklch(0.76 0.10 268 / 0.92);
   }
 
   /* 3. 今日重点待办（默认隐藏输入框） */

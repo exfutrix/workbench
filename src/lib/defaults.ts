@@ -481,6 +481,7 @@ export function createDefaultState(): WorkbenchState {
       },
       servicePanelCollapsed: false,
       customCss: '',
+      githubUsername: '',
     },
     updatedAt: now,
   };

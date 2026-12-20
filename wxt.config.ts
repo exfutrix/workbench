@@ -18,7 +18,7 @@ export default defineConfig({
       'favicon',
       'sidePanel',
     ],
-    optional_permissions: ['tabs'],
+    optional_permissions: ['tabs', 'bookmarks'],
     side_panel: {
       default_path: 'sidepanel.html',
     },

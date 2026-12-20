@@ -4,6 +4,8 @@
   import Globe from 'lucide-svelte/icons/globe';
   import ArrowUpRight from 'lucide-svelte/icons/arrow-up-right';
   import Layers from 'lucide-svelte/icons/layers';
+  import Bookmark from 'lucide-svelte/icons/bookmark';
+  import Sparkles from 'lucide-svelte/icons/sparkles';
   import type { PaletteItem } from '$lib/types';
   import AppBrandIcon from './AppBrandIcon.svelte';
 
@@ -11,6 +13,8 @@
     items: PaletteItem[];
     activeIndex: number;
     listboxId?: string;
+    showTeleportPrompt?: boolean;
+    onEnableTeleport?: () => void;
     onHover: (idx: number) => void;
     onSelect: (item: PaletteItem, useAlt: boolean, newTab: boolean) => void;
   }
@@ -19,6 +23,8 @@
     items,
     activeIndex,
     listboxId = 'palette-listbox',
+    showTeleportPrompt = false,
+    onEnableTeleport,
     onHover,
     onSelect,
   }: Props = $props();
@@ -78,6 +84,8 @@
             />
           {:else if item.kind === 'open-tab'}
             <Layers size={14} strokeWidth={1.75} />
+          {:else if item.kind === 'bookmark'}
+            <Bookmark size={14} strokeWidth={1.75} />
           {:else if item.kind === 'command'}
             <Terminal size={14} strokeWidth={1.75} />
           {:else if item.kind === 'math'}
@@ -92,7 +100,9 @@
         <span class="dd-title">{item.title}</span>
 
         {#if item.kind === 'open-tab'}
-          <span class="dd-tag is-accent">已开标签</span>
+          <span class="dd-tag is-accent">已打开 · 切换</span>
+        {:else if item.kind === 'bookmark'}
+          <span class="dd-tag is-bookmark">书签</span>
         {:else if item.kind === 'math'}
           <span class="dd-tag is-accent">回车复制</span>
         {:else if item.kind === 'command'}
@@ -110,6 +120,21 @@
         {/if}
       </div>
     {/each}
+  {/if}
+
+  {#if showTeleportPrompt && onEnableTeleport}
+    <button
+      type="button"
+      class="dd-teleport-bar"
+      onmousedown={(e) => e.preventDefault()}
+      onclick={onEnableTeleport}
+    >
+      <span class="dd-tp-left">
+        <Sparkles size={12} strokeWidth={1.85} />
+        <span>开启标签页与书签瞬移</span>
+      </span>
+      <span class="dd-tp-badge">按需授权</span>
+    </button>
   {/if}
 </div>
 
@@ -192,6 +217,52 @@
     background: var(--accent-soft);
     color: var(--accent);
     opacity: 1;
+  }
+
+  .dd-tag.is-bookmark {
+    background: var(--bg-subtle);
+    color: var(--fg-secondary);
+    opacity: 1;
+  }
+
+  .dd-teleport-bar {
+    margin-top: 4px;
+    padding: 8px 12px;
+    width: 100%;
+    border: none;
+    border-top: 1px solid var(--list-divider);
+    border-radius: 0 0 12px 12px;
+    background: transparent;
+    color: var(--fg-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.75rem;
+    cursor: pointer;
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
+      color var(--dur-mid) var(--ease-smooth);
+  }
+
+  .dd-teleport-bar:hover {
+    background: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  .dd-tp-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .dd-tp-badge {
+    font-size: 0.6875rem;
+    padding: 2px 7px;
+    border-radius: var(--r-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 500;
   }
 
   .dd-empty {

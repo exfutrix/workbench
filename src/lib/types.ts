@@ -115,6 +115,7 @@ export interface AppSettings {
   wallpaper: WallpaperSettings;
   servicePanelCollapsed: boolean;
   customCss: string;
+  githubUsername: string;
 }
 
 export interface WorkbenchState {
@@ -156,6 +157,7 @@ export interface BangEngineDef {
 export type PaletteResultKind =
   | 'command'
   | 'open-tab'
+  | 'bookmark'
   | 'shortcut'
   | 'math'
   | 'direct-url'
