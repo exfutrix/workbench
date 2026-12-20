@@ -2,9 +2,32 @@ import type {
   BangEngineDef,
   BuiltinIconId,
   SearchEngineDef,
+  SoundId,
   ThemeId,
   WorkbenchState,
 } from './types';
+
+export const SOUND_IDS: readonly SoundId[] = [
+  'river',
+  'waves',
+  'campfire',
+  'droplets',
+  'jungle',
+  'light-rain',
+  'rain-on-leaves',
+];
+
+export function createDefaultAmbientTracks(): Record<SoundId, number> {
+  return {
+    river: 0,
+    waves: 0,
+    campfire: 0,
+    droplets: 0,
+    jungle: 0,
+    'light-rain': 0,
+    'rain-on-leaves': 0,
+  };
+}
 
 export interface PresetBrandSpec {
   builtinIcon: BuiltinIconId;
@@ -482,6 +505,10 @@ export function createDefaultState(): WorkbenchState {
       servicePanelCollapsed: false,
       customCss: '',
       githubUsername: '',
+      ambientSound: {
+        muted: false,
+        tracks: createDefaultAmbientTracks(),
+      },
     },
     updatedAt: now,
   };

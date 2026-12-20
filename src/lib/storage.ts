@@ -1,5 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import {
+  SOUND_IDS,
+  createDefaultAmbientTracks,
   createDefaultState,
   matchExclusiveBrandSpec,
   matchPresetBrandSpec,
@@ -469,6 +471,35 @@ function hydrateState(raw: unknown): WorkbenchState {
         typeof settingsSrc.githubUsername === 'string'
           ? settingsSrc.githubUsername.trim().replace(/^@/, '').slice(0, 39)
           : '',
+      ambientSound: (() => {
+        const raw = settingsSrc.ambientSound as
+          | {
+              muted?: boolean;
+              tracks?: Partial<Record<string, unknown>>;
+              preset?: string;
+              volume?: number;
+            }
+          | undefined;
+        const tracks = createDefaultAmbientTracks();
+        if (raw?.tracks && typeof raw.tracks === 'object') {
+          for (const id of SOUND_IDS) {
+            const v = raw.tracks[id];
+            if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+              tracks[id] = Math.max(0.05, Math.min(1, v));
+            }
+          }
+        } else if (raw?.preset === 'rain') {
+          const legacyVol =
+            typeof raw.volume === 'number' && Number.isFinite(raw.volume)
+              ? Math.max(0.05, Math.min(1, raw.volume))
+              : 0.45;
+          tracks['light-rain'] = legacyVol;
+        }
+        return {
+          muted: Boolean(raw?.muted),
+          tracks,
+        };
+      })(),
     },
     updatedAt: typeof src.updatedAt === 'number' ? src.updatedAt : Date.now(),
   };

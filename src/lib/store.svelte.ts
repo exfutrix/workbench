@@ -1,4 +1,5 @@
 import {
+  createDefaultAmbientTracks,
   createDefaultState,
   matchExclusiveBrandSpec,
   todayIsoDate,
@@ -33,6 +34,7 @@ import type {
   SearchEngineId,
   ShortcutItem,
   SnippetKind,
+  SoundId,
   ThemeId,
   ViewLayer,
   WorkbenchState,
@@ -194,6 +196,33 @@ class WorkbenchStore {
     const clean = username.trim().replace(/^@/, '').slice(0, 39);
     if (this.data.settings.githubUsername === clean) return;
     this.data.settings.githubUsername = clean;
+    this.persist(false);
+  }
+
+  setAmbientTrack(id: SoundId, volume: number): void {
+    const clamped =
+      typeof volume === 'number' && Number.isFinite(volume) && volume > 0
+        ? Math.max(0.05, Math.min(1, volume))
+        : 0;
+    if (this.data.settings.ambientSound.tracks[id] === clamped) return;
+    this.data.settings.ambientSound.tracks[id] = clamped;
+    if (clamped > 0 && this.data.settings.ambientSound.muted) {
+      this.data.settings.ambientSound.muted = false;
+    }
+    this.persist(false);
+  }
+
+  setAmbientMuted(muted: boolean): void {
+    if (this.data.settings.ambientSound.muted === muted) return;
+    this.data.settings.ambientSound.muted = muted;
+    this.persist(false);
+  }
+
+  clearAmbientTracks(): void {
+    this.data.settings.ambientSound = {
+      muted: false,
+      tracks: createDefaultAmbientTracks(),
+    };
     this.persist(false);
   }
 

@@ -197,6 +197,10 @@ export function stripForSync(state: WorkbenchState): SyncPayloadData {
     settings: {
       ...portableSettings,
       obsidian: { ...portableSettings.obsidian },
+      ambientSound: {
+        muted: portableSettings.ambientSound.muted,
+        tracks: { ...portableSettings.ambientSound.tracks },
+      },
     },
     updatedAt: state.updatedAt,
   };

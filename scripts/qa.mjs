@@ -50,6 +50,8 @@ function startStaticServer(rootDir, port) {
     '.svg': 'image/svg+xml',
     '.png': 'image/png',
     '.webp': 'image/webp',
+    '.ogg': 'audio/ogg',
+    '.mp3': 'audio/mpeg',
   };
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -774,6 +776,73 @@ async function runDesktopFullMatrix(browser) {
   }
 
   await assertStateHealth(page, '1440/layer0-focus', collector);
+
+  // Layer 0 7 轨实录混音台：默认静音收起 -> 展开 7 轨面板 -> 多轨叠加 -> Esc 先关面板不退专注态 -> 暂停/退出自动静音
+  await page.waitForSelector('.ambient-bar');
+  const ambientInitState = await page.locator('.ambient-bar').getAttribute('data-audio-state');
+  if (ambientInitState !== 'off' || (await page.locator('.mixer-popover').count()) !== 0) {
+    recordIssue('1440/layer0-ambient-init', `state=${ambientInitState}`);
+  } else {
+    recordPass('1440/layer0-ambient-init');
+  }
+  await page.click('.ambient-trigger');
+  await page.waitForSelector('.mixer-popover');
+  await page.waitForTimeout(220);
+  const mixerRows = await page.locator('.mixer-row').count();
+  if (mixerRows !== 7) {
+    recordIssue('1440/layer0-mixer-open', `混音台应含 7 轨，实际=${mixerRows}`);
+  } else {
+    recordPass('1440/layer0-mixer-open');
+  }
+  await assertStateHealth(page, '1440/layer0-mixer-health', collector);
+  await page.locator('.mixer-toggle', { hasText: '小雨' }).click();
+  await page.waitForTimeout(180);
+  await page.locator('.mixer-toggle', { hasText: '篝火' }).click();
+  await page.waitForTimeout(260);
+  const activeTracksAttr = await page.locator('.ambient-bar').getAttribute('data-active-tracks');
+  if (activeTracksAttr !== '2') {
+    recordIssue('1440/layer0-mixer-multitrack', `期望选中 2 轨，实际=${activeTracksAttr}`);
+  } else {
+    recordPass('1440/layer0-mixer-multitrack');
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(220);
+  if ((await page.locator('.mixer-popover').count()) !== 0 || (await page.locator('.focus-input').count()) === 0) {
+    recordIssue('1440/layer0-mixer-esc', '按 Esc 应先收起混音面板且留在 Layer 0');
+  } else {
+    recordPass('1440/layer0-mixer-esc');
+  }
+  // 暂停番茄钟时自动淡出静音
+  await page.click('.pomo-toggle');
+  await page.waitForTimeout(120);
+  await page.click('.pomo-toggle');
+  await page.waitForTimeout(140);
+  const mutedAfterPause = await page.locator('.ambient-bar').getAttribute('data-audio-state');
+  if (mutedAfterPause !== 'off') {
+    recordIssue('1440/layer0-ambient-pomo-mute', `暂停番茄钟后应自动静音，实际=${mutedAfterPause}`);
+  } else {
+    recordPass('1440/layer0-ambient-pomo-mute');
+  }
+  // 退出 Layer 0 再进入应保持静音
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.tile-grid');
+  await page.waitForTimeout(450);
+  await page.keyboard.press('z');
+  await page.waitForSelector('.ambient-bar');
+  await page.waitForTimeout(200);
+  const mutedAfterReenter = await page.locator('.ambient-bar').getAttribute('data-audio-state');
+  if (mutedAfterReenter !== 'off') {
+    recordIssue('1440/layer0-ambient-exit-mute', `退出重进 Layer 0 应保持静音，实际=${mutedAfterReenter}`);
+  } else {
+    recordPass('1440/layer0-ambient-exit-mute');
+  }
+  // 清理测试所选音轨保持后续干净
+  await page.click('.ambient-trigger');
+  await page.waitForSelector('.mixer-clear-btn');
+  await page.click('.mixer-clear-btn');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(180);
+  await assertStateHealth(page, '1440/layer0-ambient-health', collector);
   await maybeShot(page, '06-desktop-1440-layer0-focus.png');
   await page.keyboard.press('Escape');
   await page.waitForSelector('.tile-grid');
@@ -1161,6 +1230,19 @@ async function runLaptop1280Matrix(browser) {
     checkTileLabelNoClip: true,
   });
 
+  // 1280x720 下专注态与 7 轨混音面板零溢出
+  await page.keyboard.press('z');
+  await page.waitForSelector('.ambient-bar');
+  await page.click('.ambient-trigger');
+  await page.waitForSelector('.mixer-popover');
+  await page.waitForTimeout(240);
+  await assertStateHealth(page, '1280/layer0-ambient', collector);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(180);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.tile-grid');
+  await page.waitForTimeout(350);
+
   // 重点：1280x720 下展开「更多选项」，校验底栏取消/添加完全在视口内
   await page.click('.tile-add');
   await page.waitForSelector('#shortcut-modal-title');
@@ -1214,6 +1296,19 @@ async function runMobile390Matrix(browser) {
   await page.waitForSelector('.tile-grid');
   await assertStateHealth(page, '390/layer1', collector);
   await maybeShot(page, '13-mobile-390-layer1.png');
+
+  // 390x844 下专注态与 7 轨混音面板零溢出
+  await page.keyboard.press('z');
+  await page.waitForSelector('.ambient-bar');
+  await page.click('.ambient-trigger');
+  await page.waitForSelector('.mixer-popover');
+  await page.waitForTimeout(240);
+  await assertStateHealth(page, '390/layer0-ambient', collector);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(180);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.tile-grid');
+  await page.waitForTimeout(350);
 
   await page.click('.tile-add');
   await page.waitForSelector('#shortcut-modal-title');

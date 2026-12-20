@@ -3,9 +3,49 @@
   import Play from 'lucide-svelte/icons/play';
   import Pause from 'lucide-svelte/icons/pause';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
+  import Volume2 from 'lucide-svelte/icons/volume-2';
+  import VolumeX from 'lucide-svelte/icons/volume-x';
+  import Waves from 'lucide-svelte/icons/waves';
+  import Flame from 'lucide-svelte/icons/flame';
+  import Droplets from 'lucide-svelte/icons/droplets';
+  import Trees from 'lucide-svelte/icons/trees';
+  import CloudDrizzle from 'lucide-svelte/icons/cloud-drizzle';
+  import CloudRain from 'lucide-svelte/icons/cloud-rain';
+  import AudioLines from 'lucide-svelte/icons/audio-lines';
+  import Trash2 from 'lucide-svelte/icons/trash-2';
+  import { popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
+  import type { SoundId } from '$lib/types';
 
   const DEFAULT_TITLE = 'Workbench · 个人工作台';
+  const DEFAULT_TRACK_VOL = 0.45;
+
+  interface SoundMeta {
+    id: SoundId;
+    label: string;
+    group: 'nature' | 'rain';
+  }
+
+  const SOUND_LIST: readonly SoundMeta[] = [
+    { id: 'river', label: '河流', group: 'nature' },
+    { id: 'waves', label: '波浪', group: 'nature' },
+    { id: 'campfire', label: '篝火', group: 'nature' },
+    { id: 'droplets', label: '水滴', group: 'nature' },
+    { id: 'jungle', label: '丛林', group: 'nature' },
+    { id: 'light-rain', label: '小雨', group: 'rain' },
+    { id: 'rain-on-leaves', label: '雨打树叶', group: 'rain' },
+  ];
+
+  const NATURE_SOUNDS = SOUND_LIST.filter((s) => s.group === 'nature');
+  const RAIN_SOUNDS = SOUND_LIST.filter((s) => s.group === 'rain');
+
+  type AmbientModule = typeof import('$lib/ambientAudio');
+  let audioMod: AmbientModule | null = null;
+  let mixerOpen = $state(false);
+  let isPlaying = $state(false);
+  let loadingTrack = $state<SoundId | null>(null);
+  let mixerWrapEl = $state<HTMLDivElement | null>(null);
+  let audioSeq = 0;
 
   let draft = $state('');
   let now = $state(new Date());
@@ -24,6 +64,42 @@
       now = new Date();
     }, 1000);
     return () => clearInterval(timer);
+  });
+
+  // 退出 Layer 0 或页面卸载时自动淡出释放音频资源；捕获阶段优先处理 Esc 收起混音台
+  $effect(() => {
+    const onPageHide = () => {
+      audioSeq++;
+      isPlaying = false;
+      audioMod?.disposeAll();
+    };
+    const onKeydownCapture = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && mixerOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        mixerOpen = false;
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('keydown', onKeydownCapture, true);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('keydown', onKeydownCapture, true);
+      audioSeq++;
+      isPlaying = false;
+      audioMod?.pauseAll();
+    };
+  });
+
+  let activeEntries = $derived(
+    SOUND_LIST.filter((s) => (store.data.settings.ambientSound?.tracks?.[s.id] ?? 0) > 0)
+  );
+  let hasConfiguredTracks = $derived(activeEntries.length > 0);
+  let capsuleSummary = $derived.by(() => {
+    if (activeEntries.length === 0) return '环境音景';
+    const first = activeEntries[0].label;
+    const suffix = activeEntries.length > 1 ? ` +${activeEntries.length - 1}` : '';
+    return isPlaying ? `${first}${suffix}` : `${first}${suffix} · 已静音`;
   });
 
   let pomoText = $derived.by(() => {
@@ -50,6 +126,7 @@
       if (pomoRemaining <= 1) {
         pomoRunning = false;
         pomoRemaining = pomoPreset * 60;
+        pauseAmbientPlayback();
         if (typeof document !== 'undefined') {
           document.title = DEFAULT_TITLE;
         }
@@ -72,10 +149,115 @@
     };
   });
 
+  async function ensureAudioModule(): Promise<AmbientModule | null> {
+    if (audioMod) return audioMod;
+    try {
+      audioMod = await import('$lib/ambientAudio');
+      return audioMod;
+    } catch {
+      return null;
+    }
+  }
+
+  function pauseAmbientPlayback(): void {
+    audioSeq++;
+    isPlaying = false;
+    loadingTrack = null;
+    audioMod?.pauseAll();
+  }
+
+  async function toggleTrack(id: SoundId): Promise<void> {
+    const curVol = store.data.settings.ambientSound?.tracks?.[id] ?? 0;
+    if (curVol > 0 && isPlaying) {
+      store.setAmbientTrack(id, 0);
+      const mod = await ensureAudioModule();
+      await mod?.setTrackVolume(id, 0);
+      const stillAny = SOUND_LIST.some(
+        (s) => (store.data.settings.ambientSound?.tracks?.[s.id] ?? 0) > 0
+      );
+      if (!stillAny) isPlaying = false;
+      return;
+    }
+
+    const nextVol = curVol > 0 ? curVol : DEFAULT_TRACK_VOL;
+    store.setAmbientTrack(id, nextVol);
+    const seq = ++audioSeq;
+    loadingTrack = id;
+    const mod = await ensureAudioModule();
+    if (!mod || seq !== audioSeq) {
+      if (loadingTrack === id) loadingTrack = null;
+      return;
+    }
+    const ok = await mod.syncActiveTracks(store.data.settings.ambientSound.tracks);
+    if (loadingTrack === id) loadingTrack = null;
+    if (seq !== audioSeq) return;
+    if (!ok) {
+      store.showToast('当前环境无法加载或播放音频素材');
+      isPlaying = false;
+      return;
+    }
+    isPlaying = true;
+    store.setAmbientMuted(false);
+  }
+
+  async function handleTrackSlider(id: SoundId, e: Event): Promise<void> {
+    const pct = Math.max(
+      0,
+      Math.min(100, Number((e.currentTarget as HTMLInputElement).value))
+    );
+    const vol = pct <= 0 ? 0 : Math.max(0.05, pct / 100);
+    store.setAmbientTrack(id, vol);
+    const mod = await ensureAudioModule();
+    if (!mod) return;
+    if (vol <= 0) {
+      await mod.setTrackVolume(id, 0);
+      if (
+        !SOUND_LIST.some(
+          (s) => (store.data.settings.ambientSound?.tracks?.[s.id] ?? 0) > 0
+        )
+      ) {
+        isPlaying = false;
+      }
+      return;
+    }
+    if (isPlaying) {
+      const ok = await mod.setTrackVolume(id, vol);
+      if (!ok) {
+        isPlaying = false;
+      }
+    }
+  }
+
+  async function toggleMuteAll(): Promise<void> {
+    if (!hasConfiguredTracks) return;
+    if (isPlaying) {
+      pauseAmbientPlayback();
+      store.setAmbientMuted(true);
+      return;
+    }
+    const seq = ++audioSeq;
+    const mod = await ensureAudioModule();
+    if (!mod || seq !== audioSeq) return;
+    const ok = await mod.syncActiveTracks(store.data.settings.ambientSound.tracks);
+    if (seq !== audioSeq) return;
+    if (!ok) {
+      store.showToast('当前环境无法加载或播放音频素材');
+      return;
+    }
+    isPlaying = true;
+    store.setAmbientMuted(false);
+  }
+
+  function clearAllTracks(): void {
+    pauseAmbientPlayback();
+    store.clearAmbientTracks();
+  }
+
   function selectPomoPreset(mins: 25 | 45) {
     pomoPreset = mins;
     pomoRunning = false;
     pomoRemaining = mins * 60;
+    pauseAmbientPlayback();
     if (typeof document !== 'undefined') {
       document.title = DEFAULT_TITLE;
     }
@@ -83,13 +265,28 @@
 
   function togglePomodoro() {
     pomoRunning = !pomoRunning;
+    if (!pomoRunning) {
+      pauseAmbientPlayback();
+    }
   }
 
   function resetPomodoro() {
     pomoRunning = false;
     pomoRemaining = pomoPreset * 60;
+    pauseAmbientPlayback();
     if (typeof document !== 'undefined') {
       document.title = DEFAULT_TITLE;
+    }
+  }
+
+  function handleWindowPointerDown(e: PointerEvent) {
+    if (
+      mixerOpen &&
+      mixerWrapEl &&
+      e.target instanceof Node &&
+      !mixerWrapEl.contains(e.target)
+    ) {
+      mixerOpen = false;
     }
   }
 
@@ -130,6 +327,8 @@
     }
   }
 </script>
+
+<svelte:window onpointerdown={handleWindowPointerDown} />
 
 <section class="focus-layer" aria-label="禅意专注态">
   <div class="focus-clock-time tabular" aria-label={`当前时间 ${timeText}`}>
@@ -197,6 +396,161 @@
       >
         <RotateCcw size={13} strokeWidth={1.75} />
       </button>
+    {/if}
+  </div>
+
+  <!-- 极简毛玻璃环境音景胶囊 + 悬浮 7 轨实录混音面板 -->
+  <div class="ambient-wrap" bind:this={mixerWrapEl}>
+    <div
+      class="ambient-bar"
+      data-audio-state={isPlaying ? 'playing' : 'off'}
+      data-active-tracks={activeEntries.length}
+    >
+      <button
+        type="button"
+        class="ambient-trigger"
+        class:is-playing={isPlaying}
+        aria-expanded={mixerOpen}
+        aria-label="打开环境音景混音台"
+        onclick={() => (mixerOpen = !mixerOpen)}
+      >
+        <AudioLines size={13} strokeWidth={1.85} />
+        <span>{capsuleSummary}</span>
+        {#if isPlaying}
+          <span class="playing-dot" aria-hidden="true"></span>
+        {/if}
+      </button>
+
+      {#if hasConfiguredTracks}
+        <span class="pomo-sep" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="ambient-mute-btn"
+          aria-label={isPlaying ? '一键静音' : '恢复播放'}
+          title={isPlaying ? '一键静音' : '恢复播放'}
+          onclick={() => void toggleMuteAll()}
+        >
+          {#if isPlaying}
+            <Volume2 size={13} strokeWidth={1.85} />
+          {:else}
+            <VolumeX size={13} strokeWidth={1.85} />
+          {/if}
+        </button>
+      {/if}
+    </div>
+
+    {#if mixerOpen}
+      <div class="mixer-anchor">
+        <div
+          class="mixer-popover"
+          role="dialog"
+          aria-label="7 轨环境音景混音台"
+          transition:popSoft={{ duration: 200, y: -4, scale: 0.97 }}
+        >
+          <div class="mixer-section">
+            <div class="mixer-kicker">自然</div>
+            {#each NATURE_SOUNDS as s (s.id)}
+              {@const vol = store.data.settings.ambientSound?.tracks?.[s.id] ?? 0}
+              {@const pct = Math.round(vol * 100)}
+              <div class="mixer-row" class:is-active={vol > 0 && isPlaying}>
+                <button
+                  type="button"
+                  class="mixer-toggle"
+                  class:active={vol > 0}
+                  aria-pressed={vol > 0}
+                  onclick={() => void toggleTrack(s.id)}
+                >
+                  <span class="mixer-icon">
+                    {#if s.id === 'river'}
+                      <Waves size={13} strokeWidth={1.8} />
+                    {:else if s.id === 'waves'}
+                      <AudioLines size={13} strokeWidth={1.8} />
+                    {:else if s.id === 'campfire'}
+                      <Flame size={13} strokeWidth={1.8} />
+                    {:else if s.id === 'droplets'}
+                      <Droplets size={13} strokeWidth={1.8} />
+                    {:else}
+                      <Trees size={13} strokeWidth={1.8} />
+                    {/if}
+                  </span>
+                  <span class="mixer-name">{s.label}</span>
+                  {#if loadingTrack === s.id}
+                    <span class="mixer-loading mono">…</span>
+                  {/if}
+                </button>
+                <input
+                  type="range"
+                  class="mixer-slider"
+                  min="0"
+                  max="100"
+                  step="1"
+                  aria-label={`${s.label}音量`}
+                  value={pct}
+                  oninput={(e) => void handleTrackSlider(s.id, e)}
+                />
+                <span class="mixer-pct mono">{pct}%</span>
+              </div>
+            {/each}
+          </div>
+
+          <div class="mixer-divider" aria-hidden="true"></div>
+
+          <div class="mixer-section">
+            <div class="mixer-kicker">雨声</div>
+            {#each RAIN_SOUNDS as s (s.id)}
+              {@const vol = store.data.settings.ambientSound?.tracks?.[s.id] ?? 0}
+              {@const pct = Math.round(vol * 100)}
+              <div class="mixer-row" class:is-active={vol > 0 && isPlaying}>
+                <button
+                  type="button"
+                  class="mixer-toggle"
+                  class:active={vol > 0}
+                  aria-pressed={vol > 0}
+                  onclick={() => void toggleTrack(s.id)}
+                >
+                  <span class="mixer-icon">
+                    {#if s.id === 'light-rain'}
+                      <CloudDrizzle size={13} strokeWidth={1.8} />
+                    {:else}
+                      <CloudRain size={13} strokeWidth={1.8} />
+                    {/if}
+                  </span>
+                  <span class="mixer-name">{s.label}</span>
+                  {#if loadingTrack === s.id}
+                    <span class="mixer-loading mono">…</span>
+                  {/if}
+                </button>
+                <input
+                  type="range"
+                  class="mixer-slider"
+                  min="0"
+                  max="100"
+                  step="1"
+                  aria-label={`${s.label}音量`}
+                  value={pct}
+                  oninput={(e) => void handleTrackSlider(s.id, e)}
+                />
+                <span class="mixer-pct mono">{pct}%</span>
+              </div>
+            {/each}
+          </div>
+
+          <div class="mixer-foot">
+            <span class="mixer-count mono">
+              {activeEntries.length}/7 轨已选
+            </span>
+            <button
+              type="button"
+              class="mixer-clear-btn"
+              disabled={!hasConfiguredTracks}
+              onclick={clearAllTracks}
+            >
+              <Trash2 size={12} strokeWidth={1.8} />
+              <span>一键清空</span>
+            </button>
+          </div>
+        </div>
+      </div>
     {/if}
   </div>
 
@@ -290,9 +644,25 @@
     height: 36px;
     padding: 0 6px;
     border-radius: var(--r-pill);
-    background: var(--bg-surface);
-    border: 1px solid var(--card-border);
-    box-shadow: var(--shadow-pill);
+    background: oklch(1 0 0 / 0.66);
+    backdrop-filter: blur(24px) saturate(1.45);
+    -webkit-backdrop-filter: blur(24px) saturate(1.45);
+    border: 1px solid oklch(1 0 0 / 0.72);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.85),
+      0 10px 26px -10px oklch(0.35 0.04 265 / 0.10);
+  }
+
+  :global(:root[data-theme='dark']) .pomo-capsule,
+  :global(:root[data-theme='dark']) .ambient-bar,
+  :global(:root[data-theme='dark']) .mixer-popover {
+    background: oklch(0.20 0.015 265 / 0.72);
+    backdrop-filter: blur(24px) saturate(1.35);
+    -webkit-backdrop-filter: blur(24px) saturate(1.35);
+    border-color: oklch(1 0 0 / 0.12);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.10),
+      0 16px 38px -12px rgba(0, 0, 0, 0.56);
   }
 
   .pomo-presets {
@@ -377,6 +747,279 @@
   .pomo-reset:hover {
     background: var(--bg-subtle);
     color: var(--fg-primary);
+  }
+
+  /* 环境音景胶囊 + 悬浮 7 轨混音面板 */
+  .ambient-wrap {
+    position: relative;
+    z-index: 50;
+    margin-top: 12px;
+    display: inline-flex;
+    justify-content: center;
+  }
+
+  .ambient-bar {
+    height: 32px;
+    padding: 0 5px;
+    border-radius: var(--r-pill);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: oklch(1 0 0 / 0.62);
+    backdrop-filter: blur(24px) saturate(1.45);
+    -webkit-backdrop-filter: blur(24px) saturate(1.45);
+    border: 1px solid oklch(1 0 0 / 0.72);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.85),
+      0 10px 24px -12px oklch(0.35 0.04 265 / 0.10);
+  }
+
+  .ambient-trigger {
+    height: 24px;
+    padding: 0 10px;
+    border: none;
+    border-radius: var(--r-pill);
+    background: transparent;
+    color: var(--fg-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 160ms var(--ease-smooth),
+      color 160ms var(--ease-smooth);
+  }
+
+  .ambient-trigger:hover {
+    background: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  .ambient-trigger.is-playing {
+    color: var(--accent);
+  }
+
+  .playing-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: oklch(0.68 0.15 156);
+    animation: sound-breathe 2.2s ease-in-out infinite;
+  }
+
+  @keyframes sound-breathe {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.82);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .playing-dot {
+      animation: none;
+    }
+  }
+
+  .ambient-mute-btn {
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .ambient-mute-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  .mixer-anchor {
+    position: absolute;
+    top: calc(100% + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 80;
+  }
+
+  .mixer-popover {
+    width: min(350px, calc(100vw - 32px));
+    padding: 14px 16px 12px;
+    border-radius: 20px;
+    background: oklch(1 0 0 / 0.80);
+    backdrop-filter: blur(28px) saturate(1.5);
+    -webkit-backdrop-filter: blur(28px) saturate(1.5);
+    border: 1px solid oklch(1 0 0 / 0.80);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.92),
+      0 22px 50px -14px oklch(0.30 0.04 265 / 0.20);
+    text-align: left;
+  }
+
+  .mixer-section {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .mixer-kicker {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--fg-muted);
+    padding: 0 4px 4px;
+  }
+
+  .mixer-divider {
+    height: 1px;
+    margin: 8px 4px;
+    background: var(--list-divider);
+  }
+
+  .mixer-row {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr) 34px;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 4px;
+    border-radius: 10px;
+  }
+
+  .mixer-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg-secondary);
+    font-size: 0.78125rem;
+    font-weight: 500;
+    text-align: left;
+    min-width: 0;
+    transition:
+      background-color 140ms var(--ease-smooth),
+      border-color 140ms var(--ease-smooth),
+      color 140ms var(--ease-smooth);
+  }
+
+  .mixer-toggle:hover {
+    background: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  .mixer-toggle.active {
+    background: var(--accent-soft);
+    border-color: transparent;
+    color: var(--accent);
+  }
+
+  .mixer-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .mixer-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mixer-loading {
+    font-size: 0.7rem;
+    opacity: 0.7;
+  }
+
+  .mixer-slider {
+    width: 100%;
+    min-width: 0;
+    height: 3px;
+    appearance: none;
+    -webkit-appearance: none;
+    border-radius: 999px;
+    background: var(--border-strong);
+    outline: none;
+    cursor: pointer;
+    padding: 0;
+    border: none;
+  }
+
+  .mixer-slider::-webkit-slider-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 1.5px solid var(--bg-surface);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  }
+
+  .mixer-slider::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 1.5px solid var(--bg-surface);
+  }
+
+  .mixer-pct {
+    font-size: 0.65625rem;
+    color: var(--fg-muted);
+    text-align: right;
+  }
+
+  .mixer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--list-divider);
+  }
+
+  .mixer-count {
+    font-size: 0.6875rem;
+    color: var(--fg-muted);
+  }
+
+  .mixer-clear-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 0.71875rem;
+    font-weight: 500;
+  }
+
+  .mixer-clear-btn:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  .mixer-clear-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
   }
 
   .focus-exit {

@@ -5,6 +5,19 @@ export type ViewLayer = 'launcher' | 'workspace';
 export type IconMode = 'builtin' | 'auto' | 'cover' | 'badge';
 export type NormalizedIconMode = 'full-bleed' | 'framed' | 'badge';
 export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'duckduckgo';
+export type SoundId =
+  | 'river'
+  | 'waves'
+  | 'campfire'
+  | 'droplets'
+  | 'jungle'
+  | 'light-rain'
+  | 'rain-on-leaves';
+
+export interface AmbientSoundSettings {
+  muted: boolean;
+  tracks: Record<SoundId, number>;
+}
 
 export type BuiltinIconId =
   | 'chatgpt'
@@ -116,6 +129,7 @@ export interface AppSettings {
   servicePanelCollapsed: boolean;
   customCss: string;
   githubUsername: string;
+  ambientSound: AmbientSoundSettings;
 }
 
 export interface WorkbenchState {
