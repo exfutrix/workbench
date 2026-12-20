@@ -7,7 +7,7 @@
   import { executePaletteItem } from '$lib/searchActions';
   import { isExtensionEnvironment } from '$lib/storage';
   import { store } from '$lib/store.svelte';
-  import type { OpenTabInfo, PaletteItem } from '$lib/types';
+  import type { PaletteItem } from '$lib/types';
   import type SearchDropdownListType from './SearchDropdownList.svelte';
 
   interface Props {
@@ -22,7 +22,6 @@
   let query = $state('');
   let activeIndex = $state(0);
   let dropdownOpen = $state(false);
-  let openTabs = $state<OpenTabInfo[]>([]);
   let teleportTabs = $state<PaletteItem[]>([]);
   let teleportBookmarks = $state<PaletteItem[]>([]);
   let teleportCanPrompt = $state(false);
@@ -187,7 +186,7 @@
           store.data.settings.defaultEngine,
           store.undoCount > 0,
           store.data.folders,
-          openTabs
+          []
         )
       : { mode: 'search' as const, activeBadge: '', isLocalOnly: false, items: [] };
   });

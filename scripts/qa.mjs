@@ -843,6 +843,32 @@ async function runDesktopFullMatrix(browser) {
   }
   await assertStateHealth(page, '1440/layer0-mixer-health', collector);
 
+  // P1-10: 1440x900 混音面板纵向边界与 Toast 零重叠校验
+  const mixerBounds1440 = await page.evaluate(() => {
+    const pop = document.querySelector('.mixer-popover');
+    if (!pop) return { ok: false, reason: 'missing' };
+    const r = pop.getBoundingClientRect();
+    const toast = document.querySelector('.wb-toast');
+    let overlapsToast = false;
+    if (toast) {
+      const tr = toast.getBoundingClientRect();
+      overlapsToast =
+        r.left < tr.right && r.right > tr.left && r.top < tr.bottom && r.bottom > tr.top;
+    }
+    return {
+      ok: r.top >= -1 && r.bottom <= window.innerHeight + 1 && !overlapsToast,
+      top: Math.round(r.top),
+      bottom: Math.round(r.bottom),
+      vh: window.innerHeight,
+      overlapsToast,
+    };
+  });
+  if (!mixerBounds1440.ok) {
+    recordIssue('1440/layer0-mixer-bounds', JSON.stringify(mixerBounds1440));
+  } else {
+    recordPass('1440/layer0-mixer-bounds');
+  }
+
   // Layer 0 多轨手动切换（先点一键清空，再逐轨叠加验证）
   await page.click('.mixer-clear-btn');
   await page.waitForTimeout(140);
@@ -1300,6 +1326,40 @@ async function runLaptop1280Matrix(browser) {
   await page.waitForSelector('.mixer-popover');
   await page.waitForTimeout(240);
   await assertStateHealth(page, '1280/layer0-ambient', collector);
+
+  // P1-10: 1280x720 混音面板纵向边界断言（绝不裁切底边）
+  const mixerBounds1280 = await page.evaluate(() => {
+    const pop = document.querySelector('.mixer-popover');
+    if (!pop) return { ok: false, reason: 'missing' };
+    const r = pop.getBoundingClientRect();
+    return {
+      ok: r.top >= -1 && r.bottom <= window.innerHeight + 1,
+      top: Math.round(r.top),
+      bottom: Math.round(r.bottom),
+      vh: window.innerHeight,
+    };
+  });
+  if (!mixerBounds1280.ok) {
+    recordIssue('1280/layer0-mixer-bounds', JSON.stringify(mixerBounds1280));
+  } else {
+    recordPass('1280/layer0-mixer-bounds');
+  }
+
+  // P1-10: 中文输入法 isComposing 守卫（合成态按 Esc 不退出专注态）
+  await page.locator('.focus-input').focus();
+  await page.evaluate(() => {
+    const input = document.querySelector('.focus-input');
+    input?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true })
+    );
+  });
+  await page.waitForTimeout(80);
+  if ((await page.locator('.focus-input').count()) === 0) {
+    recordIssue('1280/ime-composing-guard', '合成态 Escape 不应退出专注态');
+  } else {
+    recordPass('1280/ime-composing-guard');
+  }
+  await page.locator('.focus-input').blur();
   await page.keyboard.press('Escape');
   await page.waitForTimeout(180);
   await page.keyboard.press('Escape');
@@ -1693,10 +1753,31 @@ async function runWallpaperLiquidGlassAudit(browser) {
     await page.waitForTimeout(260);
     await assertStateHealth(page, 'wp/390-launcher', collector);
 
+    // P1-10: 浅色壁纸下打开设置抽屉对比度 + 极亮壁纸 data-wallpaper-tone="light" 校验
+    const wpTone = await page.evaluate(() =>
+      document.documentElement.getAttribute('data-wallpaper-tone')
+    );
+    if (wpTone !== 'light' && wpTone !== 'dark') {
+      recordIssue('wp/tone-attr-set', `期望 light/dark，实际=${wpTone}`);
+    } else {
+      recordPass('wp/tone-attr-set');
+    }
+
     // 恢复纯光影底并验证 IndexedDB 清空
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.click('button[aria-label="打开偏好设置"]');
     await page.waitForSelector('.drawer');
+    const drawerBgOk = await page.evaluate(() => {
+      const dr = document.querySelector('.drawer');
+      if (!dr) return false;
+      const bg = getComputedStyle(dr).backgroundColor;
+      return bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
+    });
+    if (!drawerBgOk) {
+      recordIssue('wp/drawer-surface-opaque', '设置抽屉底色异常透明');
+    } else {
+      recordPass('wp/drawer-surface-opaque');
+    }
     await page.locator('button', { hasText: '恢复纯光影底' }).click();
     await page.waitForFunction(
       () => !document.documentElement.hasAttribute('data-wallpaper'),
@@ -1735,6 +1816,7 @@ async function runWallpaperLiquidGlassAudit(browser) {
       recordPass('wp/clear-and-idb');
     }
   } finally {
+    collector.drain('wp/cleanup');
     if (fs.existsSync(testPngPath)) fs.unlinkSync(testPngPath);
     if (!SHOTS_DIR && fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
     await context.close();

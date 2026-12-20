@@ -169,7 +169,7 @@
     permOnRemoved?.addListener?.(onPermChanged);
 
     void (async () => {
-      await store.init();
+      await store.init({ loadWallpaper: false });
       targetGroupId =
         store.data.groups.find((g) => g.id === store.data.settings.lastPopupGroupId)?.id ||
         store.data.groups[0]?.id ||
@@ -280,7 +280,19 @@
       chrome.tabs?.remove
     ) {
       try {
-        await chrome.tabs.remove(items.map((t) => t.id));
+        // 保护窗口最后一个标签页，避免归档后直接关闭整个浏览器窗口
+        const winTabs =
+          typeof chrome.tabs.query === 'function'
+            ? await chrome.tabs.query({ currentWindow: true })
+            : [];
+        const closingIds = new Set(items.map((t) => t.id));
+        if (winTabs.length > 0 && winTabs.every((t) => t.id !== undefined && closingIds.has(t.id))) {
+          const toClose = items.slice(0, -1).map((t) => t.id);
+          if (toClose.length > 0) await chrome.tabs.remove(toClose);
+          store.showToast('已保留窗口最后一个标签页');
+        } else {
+          await chrome.tabs.remove(items.map((t) => t.id));
+        }
       } catch {
         // 忽略受保护标签关闭失败
       }

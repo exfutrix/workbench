@@ -55,7 +55,6 @@ body {
     0 6px 14px -3px oklch(0.30 0.03 245 / 0.055),
     0 24px 52px -14px oklch(0.32 0.035 245 / 0.115);
   --glass-pill-shadow: var(--glass-shadow);
-  --glass-pill-shadow-hover: var(--glass-shadow-hover);
 }
 
 /* 有壁纸态 · 浅色高透液态玻璃（兼顾通透折射与清晰文字对比度） */

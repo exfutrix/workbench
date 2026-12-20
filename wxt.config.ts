@@ -26,7 +26,7 @@ export default defineConfig({
       keyword: 'w',
     },
     action: {
-      default_title: '收藏到 Workbench (Alt+Shift+S)',
+      default_title: '收藏到 Workbench',
     },
     commands: {
       _execute_action: {

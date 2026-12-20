@@ -153,10 +153,14 @@ export async function saveSyncCredentials(
     // 忽略受限环境
   }
 
-  if (isExtensionStorageAvailable()) {
-    await chrome.storage.local.set({ [SYNC_CREDS_KEY]: clean });
-  } else {
-    localStorage.setItem(SYNC_CREDS_KEY, JSON.stringify(clean));
+  try {
+    if (isExtensionStorageAvailable()) {
+      await chrome.storage.local.set({ [SYNC_CREDS_KEY]: clean });
+    } else {
+      localStorage.setItem(SYNC_CREDS_KEY, JSON.stringify(clean));
+    }
+  } catch {
+    // 忽略隐私模式或配额受限环境写入失败
   }
 }
 
@@ -231,6 +235,9 @@ async function deriveAesKey(
   salt: Uint8Array<ArrayBuffer>,
   iterations: number
 ): Promise<CryptoKey> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('当前环境不支持 Web Crypto（需 HTTPS 或扩展环境）');
+  }
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
     'raw',
@@ -401,6 +408,14 @@ export function smartMergeStates(
         ...sc,
         iconCacheKey: sc.iconCacheKey || prev.iconCacheKey,
         normalizedMode: sc.normalizedMode || prev.normalizedMode,
+        iconNeedsLightPlate:
+          sc.iconCacheKey !== undefined
+            ? sc.iconNeedsLightPlate
+            : prev.iconNeedsLightPlate,
+        iconNeedsDarkPlate:
+          sc.iconCacheKey !== undefined
+            ? sc.iconNeedsDarkPlate
+            : prev.iconNeedsDarkPlate,
         visitTimestamps: mergedTs,
         visitCount: Math.max(prev.visitCount, sc.visitCount),
         lastVisitedAt:
@@ -425,7 +440,7 @@ export function smartMergeStates(
 
   return hydrateState({
     ...primary,
-    scratchpad: primary.scratchpad || secondary.scratchpad,
+    scratchpad: primary.scratchpad,
     groups,
     folders,
     shortcuts,
@@ -662,9 +677,19 @@ export async function runGistSync(
 
     const remoteEtag = res.headers.get('ETag') || '';
     const gistJson = (await res.json()) as {
-      files?: Record<string, { content?: string }>;
+      files?: Record<
+        string,
+        { content?: string; truncated?: boolean; raw_url?: string }
+      >;
     };
-    const fileContent = gistJson.files?.[GIST_FILENAME]?.content;
+    const fileMeta = gistJson.files?.[GIST_FILENAME];
+    let fileContent = fileMeta?.content;
+    if (fileMeta?.truncated && fileMeta.raw_url) {
+      const rawRes = await fetch(fileMeta.raw_url);
+      if (rawRes.ok) {
+        fileContent = await rawRes.text();
+      }
+    }
     if (!fileContent) {
       const { etag } = await patchGist(creds, localState);
       await saveSyncCredentials({

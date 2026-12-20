@@ -341,28 +341,35 @@ function hydrateState(raw: unknown): WorkbenchState {
       : defaults.groups;
 
   const defaultGroupIds = new Set(groups.map((g) => g.id));
+  const folders = Array.isArray(src.folders)
+    ? src.folders.filter((f) => f && typeof f.id === 'string')
+    : [];
+  const validFolderIds = new Set(folders.map((f) => f.id));
 
-  const shortcuts: ShortcutItem[] =
-    Array.isArray(src.shortcuts) && src.shortcuts.length > 0
-      ? src.shortcuts
-          .filter((s) => s && typeof s.url === 'string' && isSafeUrl(s.url))
-          .map((s, idx) => {
-            const title = String(s.title || s.url || '未命名');
-            const url = String(s.url);
-            const id = String(s.id || `sc-${idx}-${Date.now()}`);
-            const exclusive = matchExclusiveBrandSpec({ id, title, url });
-            const hasValidV2Cache =
-              !exclusive &&
-              typeof s.iconCacheKey === 'string' &&
-              s.iconCacheKey.startsWith(ICON_CACHE_PREFIX);
+  const shortcuts: ShortcutItem[] = Array.isArray(src.shortcuts)
+    ? src.shortcuts
+        .filter((s) => s && typeof s.url === 'string' && isSafeUrl(s.url))
+        .map((s, idx) => {
+          const title = String(s.title || s.url || '未命名');
+          const url = String(s.url);
+          const id = String(s.id || `sc-${idx}-${Date.now()}`);
+          const exclusive = matchExclusiveBrandSpec({ id, title, url });
+          const hasValidV2Cache =
+            !exclusive &&
+            typeof s.iconCacheKey === 'string' &&
+            s.iconCacheKey.startsWith(ICON_CACHE_PREFIX);
+          const folderId =
+            typeof s.folderId === 'string' && validFolderIds.has(s.folderId)
+              ? s.folderId
+              : null;
 
-            return {
-              id,
-              groupId:
-                s.groupId && defaultGroupIds.has(s.groupId)
-                  ? s.groupId
-                  : groups[0].id,
-              folderId: s.folderId ?? null,
+          return {
+            id,
+            groupId:
+              s.groupId && defaultGroupIds.has(s.groupId)
+                ? s.groupId
+                : groups[0].id,
+            folderId,
               title,
               url,
               altUrl: typeof s.altUrl === 'string' ? s.altUrl : '',
@@ -436,7 +443,7 @@ function hydrateState(raw: unknown): WorkbenchState {
         ? src.scratchpad.slice(0, MAX_SCRATCHPAD_LEN)
         : '',
     groups,
-    folders: Array.isArray(src.folders) ? src.folders : [],
+    folders,
     shortcuts,
     todos: Array.isArray(src.todos)
       ? src.todos.map((t, idx) => ({
@@ -447,15 +454,14 @@ function hydrateState(raw: unknown): WorkbenchState {
             typeof t.createdAt === 'number' ? t.createdAt : Date.now(),
         }))
       : defaults.todos,
-    snippets:
-      Array.isArray(src.snippets) && src.snippets.length > 0
-        ? src.snippets.map((sn, idx) => ({
-            id: String(sn.id || `sn-${idx}-${Date.now()}`),
-            label: String(sn.label || '命令'),
-            command: String(sn.command || ''),
-            kind: sn.kind === 'prompt' ? 'prompt' : 'command',
-          }))
-        : defaults.snippets,
+    snippets: Array.isArray(src.snippets)
+      ? src.snippets.map((sn, idx) => ({
+          id: String(sn.id || `sn-${idx}-${Date.now()}`),
+          label: String(sn.label || '命令'),
+          command: String(sn.command || ''),
+          kind: sn.kind === 'prompt' ? 'prompt' : 'command',
+        }))
+      : defaults.snippets,
     settings: {
       theme,
       iconSize:

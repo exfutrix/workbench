@@ -74,7 +74,8 @@ class WorkbenchStore {
   private persistChain: Promise<void> = Promise.resolve();
   private storageListenerBound = false;
 
-  async init(): Promise<void> {
+  async init(options?: { loadWallpaper?: boolean }): Promise<void> {
+    const loadWallpaper = options?.loadWallpaper !== false;
     const loaded = await loadState();
 
     // 一次性修复历史版本被域名级缓存误覆盖的预置图标（如 PeakTome / SupportOps-Agent）
@@ -95,7 +96,9 @@ class WorkbenchStore {
     syncAppearanceSnapshot(loaded.settings);
     this.ready = true;
 
-    await this.syncWallpaperObjectUrl(loaded.settings.wallpaper.enabled);
+    if (loadWallpaper) {
+      await this.syncWallpaperObjectUrl(loaded.settings.wallpaper.enabled);
+    }
 
     // 监听来自 Popup / 右键菜单的扩展存储变更，实时同步
     if (!this.storageListenerBound && isExtensionStorageAvailable() && chrome.storage?.onChanged) {
@@ -106,7 +109,9 @@ class WorkbenchStore {
         if (incoming.updatedAt >= this.data.updatedAt) {
           this.data = incoming;
           syncAppearanceSnapshot(incoming.settings);
-          void this.syncWallpaperObjectUrl(incoming.settings.wallpaper.enabled);
+          if (loadWallpaper) {
+            void this.syncWallpaperObjectUrl(incoming.settings.wallpaper.enabled);
+          }
         }
       });
     }
@@ -429,12 +434,6 @@ class WorkbenchStore {
     this.data = hydrated;
     syncAppearanceSnapshot(hydrated.settings);
     this.persist(true, true);
-  }
-
-  toggleServicePanel(): void {
-    this.data.settings.servicePanelCollapsed =
-      !this.data.settings.servicePanelCollapsed;
-    this.persist(false);
   }
 
   setDailyFocus(text: string): void {
@@ -1055,22 +1054,6 @@ class WorkbenchStore {
     this.showToast(`已移至「${grp?.name || '目标分组'}」`);
   }
 
-  reorderShortcut(sourceId: string, targetId: string): void {
-    if (sourceId === targetId) return;
-    const sorted = [...this.data.shortcuts].sort((a, b) => a.order - b.order);
-    const fromIdx = sorted.findIndex((s) => s.id === sourceId);
-    const toIdx = sorted.findIndex((s) => s.id === targetId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    this.pushUndo();
-    const [moved] = sorted.splice(fromIdx, 1);
-    sorted.splice(toIdx, 0, moved);
-    sorted.forEach((item, idx) => {
-      item.order = idx;
-    });
-    this.data.shortcuts = sorted;
-    this.persist();
-  }
-
   recordVisit(shortcutId: string): void {
     const target = this.data.shortcuts.find((s) => s.id === shortcutId);
     if (!target) return;
@@ -1098,11 +1081,7 @@ class WorkbenchStore {
     }
 
     if (options?.newTab) {
-      if (isExtensionEnvironment() && typeof chrome.tabs?.create === 'function') {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      } else {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      }
+      window.open(url, '_blank', 'noopener,noreferrer');
     } else {
       window.location.href = url;
     }
@@ -1112,13 +1091,18 @@ class WorkbenchStore {
     const list = this.data.shortcuts.filter(
       (s) => groupId === 'all' || s.groupId === groupId
     );
+    const canCreateTab =
+      isExtensionEnvironment() && typeof chrome.tabs?.create === 'function';
     let opened = 0;
     for (const item of list) {
-      if (isSafeUrl(item.url)) {
+      if (!isSafeUrl(item.url)) continue;
+      if (canCreateTab) {
+        void chrome.tabs.create({ url: item.url, active: false });
+      } else {
         window.open(item.url, '_blank', 'noopener,noreferrer');
-        this.recordVisit(item.id);
-        opened++;
       }
+      this.recordVisit(item.id);
+      opened++;
     }
     this.showToast(`已尝试打开 ${opened} 个链接`);
   }

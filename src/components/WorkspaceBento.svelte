@@ -1392,7 +1392,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    padding-right: 36px;
+    padding-right: 42px;
   }
 
   .service-alt-btn {
@@ -1415,6 +1415,11 @@
       background-color var(--dur-mid) var(--ease-smooth),
       color var(--dur-mid) var(--ease-smooth),
       transform 120ms var(--ease-smooth);
+  }
+
+  :global(:root[data-theme='dark']) .service-alt-btn {
+    background: oklch(1 0 0 / 0.10);
+    color: var(--fg-secondary);
   }
 
   .service-alt-btn:hover {

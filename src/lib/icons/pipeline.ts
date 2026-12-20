@@ -23,9 +23,6 @@ export interface PipelineIconResult {
   sourceTier: 1 | 2 | 3 | 4;
 }
 
-const memoryPlaceholderGuard = true;
-void memoryPlaceholderGuard;
-
 async function fetchWithTimeout(
   url: string,
   timeoutMs = 4500

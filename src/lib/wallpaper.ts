@@ -207,13 +207,6 @@ export async function loadWallpaperUrl(): Promise<string | null> {
   return null;
 }
 
-export const loadBakedWallpaperUrl = loadWallpaperUrl;
-
-export async function hasRawWallpaper(): Promise<boolean> {
-  const raw = await getWallpaperBlob('raw');
-  return raw !== null;
-}
-
 export async function clearWallpaper(): Promise<void> {
   await clearWallpaperBlobs();
 }

@@ -67,13 +67,20 @@
   async function saveSyncFieldsLazy(silent = true) {
     const mod = await import('$lib/sync/gist');
     const existing = await mod.loadSyncCredentials();
+    const nextGistId = syncGistId.trim();
+    const gistChanged = existing.gistId.trim() !== nextGistId;
     await mod.saveSyncCredentials({
       ...existing,
       token: syncToken,
-      gistId: syncGistId,
+      gistId: nextGistId,
       passphrase: syncPassphrase,
       autoCheckOnIdle: syncAutoIdle,
+      baseEtag: gistChanged ? '' : existing.baseEtag,
+      lastSyncedUpdatedAt: gistChanged ? null : existing.lastSyncedUpdatedAt,
     });
+    if (gistChanged) {
+      syncEtag = '';
+    }
     if (!silent) store.showToast('同步配置已安全保存至本地');
   }
 
