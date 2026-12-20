@@ -1,6 +1,6 @@
 {
   "name": "workbench",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Workbench · 个人工作台 — WXT + Svelte 5 + TypeScript 双端极速新标签页",

@@ -806,7 +806,7 @@ async function runDesktopFullMatrix(browser) {
     recordPass('1440/layer0-mixer-multitrack');
   }
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(220);
+  await page.locator('.mixer-popover').waitFor({ state: 'detached' });
   if ((await page.locator('.mixer-popover').count()) !== 0 || (await page.locator('.focus-input').count()) === 0) {
     recordIssue('1440/layer0-mixer-esc', '按 Esc 应先收起混音面板且留在 Layer 0');
   } else {
