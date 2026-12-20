@@ -122,7 +122,9 @@ function openOmniboxUrl(
   url: string,
   disposition: chrome.omnibox.OnInputEnteredDisposition
 ): void {
-  if (!isSafeUrl(url)) return;
+  const extOrigin = chrome.runtime?.getURL?.('') || '';
+  const allowed = (Boolean(extOrigin) && url.startsWith(extOrigin)) || isSafeUrl(url);
+  if (!allowed) return;
   if (disposition === 'newForegroundTab') {
     void chrome.tabs.create({ url, active: true });
   } else if (disposition === 'newBackgroundTab') {

@@ -530,8 +530,8 @@ async function runDesktopFullMatrix(browser) {
   const initialThemeColor = await page.evaluate(() =>
     document.querySelector('meta[name="theme-color"]')?.getAttribute('content') || ''
   );
-  if (initialThemeColor !== '#eef6ff') {
-    recordIssue('1440/theme-color-launcher', `启动页 theme-color 应为 #eef6ff，实际=${initialThemeColor}`);
+  if (initialThemeColor !== '#f2f6fb') {
+    recordIssue('1440/theme-color-launcher', `启动页 theme-color 应为 #f2f6fb，实际=${initialThemeColor}`);
   } else {
     recordPass('1440/theme-color-launcher');
   }
@@ -764,7 +764,7 @@ async function runDesktopFullMatrix(browser) {
   const pausedTitle = await page.title();
   if (
     !pomo45Text?.includes('45:00') ||
-    !/^24:5[789] · 专注中$/.test(runningTitle) ||
+    !/^24:5[789] · 专注中 — Workbench$/.test(runningTitle) ||
     pausedTitle !== 'Workbench · 个人工作台'
   ) {
     recordIssue(
@@ -773,6 +773,34 @@ async function runDesktopFullMatrix(browser) {
     );
   } else {
     recordPass('1440/layer0-pomodoro');
+  }
+
+  // Layer 0 键盘闭环：Space 启停番茄钟 + 动态标题同步与还原
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  });
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(260);
+  const spaceRunningCount = await page.locator('.pomo-toggle.running').count();
+  const spaceRunningTitle = await page.title();
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(160);
+  const spaceStoppedCount = await page.locator('.pomo-toggle.running').count();
+  const spaceStoppedTitle = await page.title();
+  if (
+    spaceRunningCount !== 1 ||
+    !/^2[45]:\d\d · 专注中 — Workbench$/.test(spaceRunningTitle) ||
+    spaceStoppedCount !== 0 ||
+    spaceStoppedTitle !== 'Workbench · 个人工作台'
+  ) {
+    recordIssue(
+      '1440/layer0-hotkey-space',
+      `run=${spaceRunningCount} title="${spaceRunningTitle}" stop=${spaceStoppedCount} stopTitle="${spaceStoppedTitle}"`
+    );
+  } else {
+    recordPass('1440/layer0-hotkey-space');
   }
 
   await assertStateHealth(page, '1440/layer0-focus', collector);
@@ -794,7 +822,30 @@ async function runDesktopFullMatrix(browser) {
   } else {
     recordPass('1440/layer0-mixer-open');
   }
+  // Layer 0 一键黄金场景预设微胶囊
+  const presetCount = await page.locator('.mixer-preset-pill').count();
+  const streamPreset = page.locator('[data-preset-id="mountain-stream"]');
+  await streamPreset.click();
+  await page.waitForTimeout(260);
+  const streamActive = await streamPreset.evaluate((el) =>
+    el.classList.contains('active')
+  );
+  const streamTrackCount = await page
+    .locator('.ambient-bar')
+    .getAttribute('data-active-tracks');
+  if (presetCount !== 3 || !streamActive || streamTrackCount !== '3') {
+    recordIssue(
+      '1440/layer0-mixer-presets',
+      `presetCount=${presetCount} streamActive=${streamActive} tracks=${streamTrackCount}`
+    );
+  } else {
+    recordPass('1440/layer0-mixer-presets');
+  }
   await assertStateHealth(page, '1440/layer0-mixer-health', collector);
+
+  // Layer 0 多轨手动切换（先点一键清空，再逐轨叠加验证）
+  await page.click('.mixer-clear-btn');
+  await page.waitForTimeout(140);
   await page.locator('.mixer-toggle', { hasText: '小雨' }).click();
   await page.waitForTimeout(180);
   await page.locator('.mixer-toggle', { hasText: '篝火' }).click();
@@ -811,6 +862,18 @@ async function runDesktopFullMatrix(browser) {
     recordIssue('1440/layer0-mixer-esc', '按 Esc 应先收起混音面板且留在 Layer 0');
   } else {
     recordPass('1440/layer0-mixer-esc');
+  }
+  // 键盘 M 一键静音/恢复切换（无报错、状态正确切换）
+  const beforeM = await page.locator('.ambient-bar').getAttribute('data-audio-state');
+  await page.keyboard.press('m');
+  await page.waitForTimeout(220);
+  const afterFirstM = await page.locator('.ambient-bar').getAttribute('data-audio-state');
+  if (beforeM === 'playing' && afterFirstM !== 'off') {
+    recordIssue('1440/layer0-hotkey-m', `before=${beforeM} after=${afterFirstM}`);
+  } else if (beforeM === 'off' && afterFirstM !== 'playing' && afterFirstM !== 'off') {
+    recordIssue('1440/layer0-hotkey-m', `unexpected state=${afterFirstM}`);
+  } else {
+    recordPass('1440/layer0-hotkey-m');
   }
   // 暂停番茄钟时自动淡出静音
   await page.click('.pomo-toggle');
@@ -905,8 +968,8 @@ async function runDesktopFullMatrix(browser) {
   } else {
     recordPass('1440/view-attr-workspace');
   }
-  if (wsMetaColor !== '#f3f0ff') {
-    recordIssue('1440/theme-color-workspace', `工作台 theme-color 应为 #f3f0ff，实际=${wsMetaColor}`);
+  if (wsMetaColor !== '#f3f6fb') {
+    recordIssue('1440/theme-color-workspace', `工作台 theme-color 应为 #f3f6fb，实际=${wsMetaColor}`);
   } else {
     recordPass('1440/theme-color-workspace');
   }
@@ -1449,6 +1512,235 @@ async function runExtensionPagesAudit(browser) {
   }
 }
 
+async function runWallpaperLiquidGlassAudit(browser) {
+  console.log('\n=== 5. 本地壁纸 + 液态玻璃（Liquid Glass）巡检 ===');
+  const tmpDir = SHOTS_DIR || path.join(ROOT, '.qa-tmp-wp');
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const testPngPath = path.join(tmpDir, '_test-scenic-wallpaper.png');
+
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  const collector = attachErrorCollectors(page);
+
+  try {
+    await page.goto(WEB_URL, { waitUntil: 'networkidle' });
+    await page.waitForSelector('.tile-grid');
+
+    // 在浏览器离屏 Canvas 生成一张低饱和度风景测试图（暮色天空 + 远山 + 湖面倒影）
+    const base64Png = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 1600;
+      c.height = 1000;
+      const ctx = c.getContext('2d');
+      const sky = ctx.createLinearGradient(0, 0, 0, 620);
+      sky.addColorStop(0, '#4f647d');
+      sky.addColorStop(0.45, '#89a1b8');
+      sky.addColorStop(0.78, '#c5cfda');
+      sky.addColorStop(1, '#dce0e6');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, 1600, 1000);
+
+      // 柔和太阳光晕
+      const sun = ctx.createRadialGradient(1120, 290, 20, 1120, 290, 340);
+      sun.addColorStop(0, 'rgba(248, 240, 224, 0.72)');
+      sun.addColorStop(0.4, 'rgba(232, 220, 208, 0.28)');
+      sun.addColorStop(1, 'rgba(232, 220, 208, 0)');
+      ctx.fillStyle = sun;
+      ctx.fillRect(0, 0, 1600, 680);
+
+      // 远山层级
+      const drawRidge = (pts, color) => {
+        ctx.beginPath();
+        ctx.moveTo(0, 1000);
+        for (const [x, y] of pts) ctx.lineTo(x, y);
+        ctx.lineTo(1600, 1000);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+      };
+      drawRidge(
+        [[0, 540], [180, 460], [390, 510], [640, 415], [880, 485], [1160, 430], [1410, 495], [1600, 445]],
+        '#7e93a8'
+      );
+      drawRidge(
+        [[0, 595], [240, 520], [520, 575], [760, 505], [1040, 560], [1290, 490], [1600, 555]],
+        '#5b6f84'
+      );
+      drawRidge(
+        [[0, 650], [220, 590], [460, 625], [720, 575], [980, 630], [1340, 580], [1600, 620]],
+        '#3d4d5e'
+      );
+
+      // 湖面与倒影
+      const lake = ctx.createLinearGradient(0, 620, 0, 1000);
+      lake.addColorStop(0, '#6a7f94');
+      lake.addColorStop(0.5, '#46586c');
+      lake.addColorStop(1, '#263342');
+      ctx.fillStyle = lake;
+      ctx.fillRect(0, 620, 1600, 380);
+      ctx.fillStyle = 'rgba(240, 236, 228, 0.14)';
+      for (let i = 0; i < 18; i++) {
+        const y = 635 + i * 16;
+        const w = 260 - i * 8;
+        ctx.fillRect(1120 - w / 2, y, Math.max(40, w), 3);
+      }
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    fs.writeFileSync(testPngPath, Buffer.from(base64Png, 'base64'));
+
+    // 打开设置上传壁纸
+    await page.click('button[aria-label="打开偏好设置"]');
+    await page.waitForSelector('.drawer');
+    await page.setInputFiles('.drawer input[type="file"][accept*="image"]', testPngPath);
+    await page.waitForFunction(
+      () => document.documentElement.getAttribute('data-wallpaper') === 'on',
+      { timeout: 8000 }
+    );
+    await page.waitForSelector('.wb-wallpaper-img');
+    await page.waitForTimeout(300);
+
+    const wpInfo = await page.evaluate(async () => {
+      const img = document.querySelector('.wb-wallpaper-img');
+      const hasIdb = await new Promise((resolve) => {
+        const req = indexedDB.open('workbench-db');
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('wallpapers')) {
+            db.close();
+            resolve(false);
+            return;
+          }
+          const tx = db.transaction('wallpapers', 'readonly');
+          const g = tx.objectStore('wallpapers').get('raw');
+          g.onsuccess = () => {
+            db.close();
+            resolve(Boolean(g.result?.blob));
+          };
+          g.onerror = () => {
+            db.close();
+            resolve(false);
+          };
+        };
+        req.onerror = () => resolve(false);
+      });
+      return {
+        complete: Boolean(img && img.complete && img.naturalWidth > 0),
+        naturalWidth: img ? img.naturalWidth : 0,
+        hasIdb,
+      };
+    });
+    if (!wpInfo.complete || !wpInfo.hasIdb) {
+      recordIssue('wp/upload-and-idb', JSON.stringify(wpInfo));
+    } else {
+      recordPass('wp/upload-and-idb');
+    }
+
+    // 校验模糊度与暗角压暗滑块范围及实时预览
+    const sliderCheck = await page.evaluate(() => {
+      const ranges = Array.from(document.querySelectorAll('.wp-sliders input[type="range"]'));
+      return ranges.map((el) => ({ min: el.min, max: el.max }));
+    });
+    if (
+      sliderCheck.length !== 2 ||
+      sliderCheck[0].max !== '16' ||
+      sliderCheck[1].max !== '45'
+    ) {
+      recordIssue('wp/sliders-range', JSON.stringify(sliderCheck));
+    } else {
+      recordPass('wp/sliders-range');
+    }
+
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+
+    // 浅色 · 启动页
+    await assertStateHealth(page, 'wp/light-launcher', collector);
+    await maybeShot(page, '20-wallpaper-light-launcher.png');
+
+    // 浅色 · 工作台
+    await page.locator('.view-tab', { hasText: '工作台' }).click();
+    await page.waitForSelector('.bento');
+    await page.waitForTimeout(520);
+    await assertStateHealth(page, 'wp/light-workspace', collector);
+    await maybeShot(page, '21-wallpaper-light-workspace.png');
+
+    // 切换深色主题
+    await page.click('button[aria-label="打开偏好设置"]');
+    await page.waitForSelector('.drawer');
+    await page.locator('.theme-card', { hasText: '深邃工作室' }).click();
+    await page.waitForTimeout(260);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+
+    // 深色 · 工作台
+    await assertStateHealth(page, 'wp/dark-workspace', collector);
+    await maybeShot(page, '23-wallpaper-dark-workspace.png');
+
+    // 深色 · 启动页
+    await page.locator('.view-tab', { hasText: '启动页' }).click();
+    await page.waitForSelector('.tile-grid');
+    await page.waitForTimeout(480);
+    await assertStateHealth(page, 'wp/dark-launcher', collector);
+    await maybeShot(page, '22-wallpaper-dark-launcher.png');
+
+    // 1280×720 与 390×844 下有壁纸态零溢出
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.waitForTimeout(260);
+    await assertStateHealth(page, 'wp/1280-launcher', collector);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(260);
+    await assertStateHealth(page, 'wp/390-launcher', collector);
+
+    // 恢复纯光影底并验证 IndexedDB 清空
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.click('button[aria-label="打开偏好设置"]');
+    await page.waitForSelector('.drawer');
+    await page.locator('button', { hasText: '恢复纯光影底' }).click();
+    await page.waitForFunction(
+      () => !document.documentElement.hasAttribute('data-wallpaper'),
+      { timeout: 6000 }
+    );
+    await page.waitForTimeout(200);
+    const cleared = await page.evaluate(async () => {
+      const imgCount = document.querySelectorAll('.wb-wallpaper-img').length;
+      const hasRaw = await new Promise((resolve) => {
+        const req = indexedDB.open('workbench-db');
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('wallpapers')) {
+            db.close();
+            resolve(false);
+            return;
+          }
+          const tx = db.transaction('wallpapers', 'readonly');
+          const g = tx.objectStore('wallpapers').get('raw');
+          g.onsuccess = () => {
+            db.close();
+            resolve(Boolean(g.result));
+          };
+          g.onerror = () => {
+            db.close();
+            resolve(false);
+          };
+        };
+        req.onerror = () => resolve(false);
+      });
+      return { imgCount, hasRaw };
+    });
+    if (cleared.imgCount !== 0 || cleared.hasRaw) {
+      recordIssue('wp/clear-and-idb', JSON.stringify(cleared));
+    } else {
+      recordPass('wp/clear-and-idb');
+    }
+  } finally {
+    if (fs.existsSync(testPngPath)) fs.unlinkSync(testPngPath);
+    if (!SHOTS_DIR && fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+    await context.close();
+  }
+}
+
 async function main() {
   if (!fs.existsSync(WEB_DIR)) {
     throw new Error('缺少 dist-web/，请先执行 npm run build:web');
@@ -1478,6 +1770,7 @@ async function main() {
     await runLaptop1280Matrix(browser);
     await runMobile390Matrix(browser);
     await runExtensionPagesAudit(browser);
+    await runWallpaperLiquidGlassAudit(browser);
 
     console.log('\n==============================');
     console.log(`巡检通过项: ${passedChecks.length}`);

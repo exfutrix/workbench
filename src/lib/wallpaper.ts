@@ -62,65 +62,6 @@ async function decodeImage(blob: Blob): Promise<{
 }
 
 /**
- * 离线 Canvas 预烘焙壁纸：
- * 缩放原图至 <=1920x1080 存入 IndexedDB 'raw'，
- * 再将模糊（含 overscan 防白边）+ 暗度遮罩直接烘焙为静态底图存入 'baked'，
- * 运行时零实时全屏 backdrop-filter GPU 掉帧。
- */
-export async function rebakeWallpaper(
-  blur: number,
-  dim: number
-): Promise<Blob | null> {
-  const rawRec = await getWallpaperBlob('raw');
-  if (!rawRec) return null;
-
-  const safeBlur = Math.max(0, Math.min(24, Math.round(blur)));
-  const safeDim = Math.max(0, Math.min(75, Math.round(dim)));
-
-  const decoded = await decodeImage(rawRec.blob);
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = decoded.width;
-    canvas.height = decoded.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-
-    if (safeBlur > 0) {
-      // Overscan 防止高斯模糊产生四周透明边缘发白
-      const pad = Math.ceil(safeBlur * 2.2);
-      ctx.filter = `blur(${safeBlur}px)`;
-      ctx.drawImage(
-        decoded.source,
-        -pad,
-        -pad,
-        decoded.width + pad * 2,
-        decoded.height + pad * 2
-      );
-      ctx.filter = 'none';
-    } else {
-      ctx.drawImage(decoded.source, 0, 0, decoded.width, decoded.height);
-    }
-
-    if (safeDim > 0) {
-      ctx.fillStyle = `rgba(10, 12, 16, ${safeDim / 100})`;
-      ctx.fillRect(0, 0, decoded.width, decoded.height);
-    }
-
-    const bakedBlob = await canvasToBlob(canvas, 0.84);
-    await putWallpaperBlob({
-      id: 'baked',
-      blob: bakedBlob,
-      blur: safeBlur,
-      dim: safeDim,
-      updatedAt: Date.now(),
-    });
-    return bakedBlob;
-  } finally {
-    decoded.dispose();
-  }
-}
-
-/**
  * 离屏 Canvas 采样壁纸主色相并钳制为低饱和、高可读性的安全 OKLCH 强调色
  */
 function rgbToHue(r: number, g: number, b: number): { h: number; s: number; l: number } {
@@ -181,8 +122,8 @@ export function extractSafeAccentFromCanvas(canvas: HTMLCanvasElement): string |
 
 export async function processAndBakeWallpaper(
   file: File,
-  blur: number,
-  dim: number
+  _blur = 0,
+  _dim = 18
 ): Promise<{ ok: boolean; error?: string; accentColor?: string | null }> {
   if (!file.type.startsWith('image/')) {
     return { ok: false, error: '请选择图片文件（JPG / PNG / WebP）' };
@@ -212,24 +153,28 @@ export async function processAndBakeWallpaper(
 
     const accentColor = extractSafeAccentFromCanvas(canvas);
     const rawBlob = await canvasToBlob(canvas, 0.88);
+    await clearWallpaperBlobs();
     await putWallpaperBlob({
       id: 'raw',
       blob: rawBlob,
       updatedAt: Date.now(),
     });
 
-    await rebakeWallpaper(blur, dim);
     return { ok: true, accentColor };
   } catch {
-    return { ok: false, error: '壁纸解码或烘焙失败，请换一张图片重试' };
+    return { ok: false, error: '壁纸解码或保存失败，请换一张图片重试' };
   }
 }
 
-export async function loadBakedWallpaperUrl(): Promise<string | null> {
-  const baked = await getWallpaperBlob('baked');
-  if (!baked) return null;
-  return URL.createObjectURL(baked.blob);
+export async function loadWallpaperUrl(): Promise<string | null> {
+  const raw = await getWallpaperBlob('raw');
+  if (raw) return URL.createObjectURL(raw.blob);
+  const legacyBaked = await getWallpaperBlob('baked');
+  if (legacyBaked) return URL.createObjectURL(legacyBaked.blob);
+  return null;
 }
+
+export const loadBakedWallpaperUrl = loadWallpaperUrl;
 
 export async function hasRawWallpaper(): Promise<boolean> {
   const raw = await getWallpaperBlob('raw');

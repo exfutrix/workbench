@@ -157,11 +157,14 @@
     input.value = '';
   }
 
-  async function applyWallpaperSliders() {
+  function handleWallpaperSliderPreview() {
     if (!store.data.settings.wallpaper.enabled && !store.wallpaperUrl) return;
-    wpBusy = true;
-    await store.updateWallpaperParams(wpBlur, wpDim, true);
-    wpBusy = false;
+    store.updateWallpaperParams(wpBlur, wpDim, true, false);
+  }
+
+  function applyWallpaperSliders() {
+    if (!store.data.settings.wallpaper.enabled && !store.wallpaperUrl) return;
+    store.updateWallpaperParams(wpBlur, wpDim, true, true);
   }
 
   async function handleImport(e: Event) {
@@ -312,14 +315,14 @@
             </div>
           </section>
 
-          <!-- Canvas 离线预烘焙壁纸 -->
+          <!-- 本地自定义壁纸 -->
           <section class="setting-sec">
             <div class="sec-head-row">
-              <h3>本地预烘焙壁纸</h3>
-              <span class="sec-tag mono">零实时模糊</span>
+              <h3>背景壁纸</h3>
+              <span class="sec-tag mono">IndexedDB</span>
             </div>
             <p class="sec-hint">
-              默认关闭保持极净纸感。上传后在离屏 Canvas 直接烘焙模糊与暗度，运行时零全屏 <code>backdrop-filter</code> GPU 掉帧。
+              本地图片存储于 IndexedDB，不同步至云端；搭配液态玻璃呈现通透折射层次。
             </p>
             <div class="btn-row">
               <button
@@ -329,7 +332,7 @@
                 onclick={() => wpInput?.click()}
               >
                 <ImagePlus size={14} strokeWidth={1.75} />
-                {wpBusy ? '烘焙中...' : store.wallpaperUrl ? '更换壁纸' : '上传壁纸'}
+                {wpBusy ? '保存中...' : store.wallpaperUrl ? '更换壁纸' : '选择本地壁纸'}
               </button>
               {#if store.wallpaperUrl || store.data.settings.wallpaper.enabled}
                 <button
@@ -338,7 +341,7 @@
                   onclick={() => void store.removeWallpaper()}
                 >
                   <Trash2 size={14} strokeWidth={1.75} />
-                  清除壁纸
+                  恢复纯光影底
                 </button>
               {/if}
               <input
@@ -353,24 +356,26 @@
             {#if store.wallpaperUrl || store.data.settings.wallpaper.enabled}
               <div class="wp-sliders">
                 <label class="slider-row">
-                  <span>模糊度 <strong class="mono">{wpBlur}px</strong></span>
+                  <span>壁纸模糊度 <strong class="mono">{wpBlur}px</strong></span>
                   <input
                     type="range"
                     min="0"
-                    max="24"
+                    max="16"
                     step="1"
                     bind:value={wpBlur}
+                    oninput={handleWallpaperSliderPreview}
                     onchange={applyWallpaperSliders}
                   />
                 </label>
                 <label class="slider-row">
-                  <span>遮罩暗度 <strong class="mono">{wpDim}%</strong></span>
+                  <span>暗角压暗 <strong class="mono">{wpDim}%</strong></span>
                   <input
                     type="range"
                     min="0"
-                    max="75"
+                    max="45"
                     step="1"
                     bind:value={wpDim}
+                    oninput={handleWallpaperSliderPreview}
                     onchange={applyWallpaperSliders}
                   />
                 </label>
@@ -677,7 +682,7 @@
               </div>
               <div>
                 <dt>壁纸状态</dt>
-                <dd class="mono">{store.data.settings.wallpaper.enabled ? '已预烘焙' : '关闭'}</dd>
+                <dd class="mono">{store.data.settings.wallpaper.enabled ? '已启用' : '关闭'}</dd>
               </div>
             </dl>
           </section>

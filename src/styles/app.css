@@ -28,7 +28,63 @@ body {
   line-height: 1.5;
 }
 
-/* 晴空幻光双态氛围光画布（零断层多层径向柔光，平滑情绪过渡） */
+/* 冰川光学 / 液态玻璃（Liquid Glass）统一 Token */
+:root,
+:root[data-theme='atmosphere'] {
+  --glass-bg: oklch(1 0 0 / 0.70);
+  --glass-bg-hover: oklch(1 0 0 / 0.82);
+  --glass-blur: blur(22px) saturate(1.75) brightness(1.04);
+  --glass-pill-blur: var(--glass-blur);
+  --glass-border: 1px solid oklch(0.84 0.018 242 / 0.48);
+  --glass-border-hover: oklch(0.80 0.022 242 / 0.58);
+  --glass-specular:
+    inset 0 1px 0 oklch(1 0 0 / 0.72),
+    inset 1px 0 0 oklch(1 0 0 / 0.35),
+    inset 0 -1px 0 oklch(1 0 0 / 0.14);
+  --glass-specular-hover:
+    inset 0 1px 0 oklch(1 0 0 / 0.88),
+    inset 1px 0 0 oklch(1 0 0 / 0.48),
+    inset 0 -1px 0 oklch(1 0 0 / 0.18);
+  --glass-shadow:
+    var(--glass-specular),
+    0 1px 2px oklch(0.28 0.025 245 / 0.055),
+    0 4px 10px -2px oklch(0.30 0.03 245 / 0.045),
+    0 20px 44px -16px oklch(0.32 0.035 245 / 0.085);
+  --glass-shadow-hover:
+    var(--glass-specular-hover),
+    0 1px 2px oklch(0.28 0.025 245 / 0.065),
+    0 6px 14px -3px oklch(0.30 0.03 245 / 0.055),
+    0 24px 52px -14px oklch(0.32 0.035 245 / 0.115);
+  --glass-pill-shadow: var(--glass-shadow);
+  --glass-pill-shadow-hover: var(--glass-shadow-hover);
+}
+
+/* 有壁纸态 · 浅色高透液态玻璃（兼顾通透折射与清晰文字对比度） */
+:root[data-wallpaper='on']:not([data-theme='dark']) {
+  --glass-bg: oklch(1 0 0 / 0.50);
+  --glass-bg-hover: oklch(1 0 0 / 0.62);
+  --glass-pill-blur: var(--glass-blur) url(#wb-liquid-refract);
+  --glass-border: 1px solid oklch(1 0 0 / 0.46);
+  --glass-border-hover: 1px solid oklch(1 0 0 / 0.64);
+  --glass-shadow: var(--glass-specular), 0 1px 2px rgba(8, 14, 28, 0.14), 0 6px 16px -4px rgba(8, 14, 28, 0.14), 0 22px 48px -16px rgba(8, 14, 28, 0.24);
+  --glass-shadow-hover: var(--glass-specular-hover), 0 1px 3px rgba(8, 14, 28, 0.18), 0 8px 20px -4px rgba(8, 14, 28, 0.18), 0 26px 54px -14px rgba(8, 14, 28, 0.30);
+}
+
+/* 有壁纸态 · 深色高透液态玻璃 */
+:root[data-theme='dark'][data-wallpaper='on'] {
+  --glass-bg: oklch(0.16 0.015 255 / 0.42);
+  --glass-bg-hover: oklch(0.20 0.016 255 / 0.54);
+  --glass-blur: blur(22px) saturate(1.6) brightness(0.95);
+  --glass-pill-blur: var(--glass-blur) url(#wb-liquid-refract);
+  --glass-border: 1px solid oklch(1 0 0 / 0.18);
+  --glass-border-hover: 1px solid oklch(1 0 0 / 0.30);
+  --glass-specular: inset 0 1px 0 oklch(1 0 0 / 0.38), inset 1px 0 0 oklch(1 0 0 / 0.18), inset 0 -1px 0 oklch(1 0 0 / 0.08);
+  --glass-specular-hover: inset 0 1px 0 oklch(1 0 0 / 0.50), inset 1px 0 0 oklch(1 0 0 / 0.26), inset 0 -1px 0 oklch(1 0 0 / 0.10);
+  --glass-shadow: var(--glass-specular), 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 20px -4px rgba(0, 0, 0, 0.30), 0 24px 52px -16px rgba(0, 0, 0, 0.48);
+  --glass-shadow-hover: var(--glass-specular-hover), 0 1px 3px rgba(0, 0, 0, 0.34), 0 10px 24px -4px rgba(0, 0, 0, 0.36), 0 28px 56px -14px rgba(0, 0, 0, 0.54);
+}
+
+/* 冰川光学底层：非对称远景散焦光场 + 零资源 SVG 胶片微噪点 */
 :root[data-theme='atmosphere']:not([data-wallpaper='on']) body::before,
 :root[data-theme='atmosphere']:not([data-wallpaper='on']) body::after {
   content: '';
@@ -36,37 +92,40 @@ body {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  transition: opacity 520ms var(--ease-smooth);
 }
 
-/* Layer 1 启动页 & Layer 0 专注态：视觉中心偏上超宽羽化冰川浅蓝径向幻光 */
+/* 全层统一 315° 非对称散焦天光（多段平滑缓出曲线，彩度 C <= 0.042） */
 :root[data-theme='atmosphere']:not([data-wallpaper='on']) body::before {
-  background: radial-gradient(
-    ellipse 78% 68% at 50% 42%,
-    oklch(0.925 0.042 238 / 0.85) 0%,
-    oklch(0.955 0.024 238 / 0.45) 48%,
-    oklch(0.985 0.006 240 / 0) 85%
-  );
-  opacity: 1;
+  background:
+    radial-gradient(
+      ellipse 78% 68% at 14% 8%,
+      oklch(0.935 0.038 228 / 0.56) 0%,
+      oklch(0.942 0.031 230 / 0.41) 24%,
+      oklch(0.953 0.022 234 / 0.23) 48%,
+      oklch(0.967 0.011 238 / 0.08) 70%,
+      transparent 92%
+    ),
+    radial-gradient(
+      ellipse 68% 72% at 88% 26%,
+      oklch(0.945 0.028 205 / 0.42) 0%,
+      oklch(0.952 0.022 212 / 0.29) 26%,
+      oklch(0.962 0.014 222 / 0.14) 52%,
+      oklch(0.972 0.007 232 / 0.04) 74%,
+      transparent 94%
+    ),
+    radial-gradient(
+      ellipse 74% 62% at 24% 92%,
+      oklch(0.945 0.022 258 / 0.28) 0%,
+      oklch(0.954 0.017 254 / 0.17) 30%,
+      oklch(0.966 0.009 248 / 0.07) 58%,
+      transparent 88%
+    );
 }
 
-/* Layer 2 工作台：同心同尺寸淡熏衣草紫径向幻光 */
+/* 极轻内联 SVG feTurbulence 光学颗粒（纯单色真实抖动，消除 8-bit 色带断层） */
 :root[data-theme='atmosphere']:not([data-wallpaper='on']) body::after {
-  background: radial-gradient(
-    ellipse 78% 68% at 50% 42%,
-    oklch(0.928 0.036 286 / 0.82) 0%,
-    oklch(0.958 0.020 286 / 0.42) 48%,
-    oklch(0.985 0.006 280 / 0) 85%
-  );
-  opacity: 0;
-}
-
-:root[data-theme='atmosphere'][data-view='workspace']:not([data-focus-mode='on']):not([data-wallpaper='on']) body::before {
-  opacity: 0;
-}
-
-:root[data-theme='atmosphere'][data-view='workspace']:not([data-focus-mode='on']):not([data-wallpaper='on']) body::after {
-  opacity: 1;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.032;
 }
 
 /* 深邃工作室工作台微弱极光氛围（衬托暗玻璃层级） */
@@ -169,15 +228,48 @@ textarea {
   border: 0;
 }
 
-/* 主应用壳体 */
-.wb-wallpaper-layer {
+/* 内联 SVG 滤镜容器 + 主应用壁纸舞台 */
+.wb-svg-defs {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wb-wallpaper-stage {
   position: fixed;
   inset: 0;
   z-index: 0;
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
+  overflow: hidden;
   pointer-events: none;
+  background: var(--bg-wallpaper-fallback, #14171f);
+}
+
+.wb-wallpaper-img {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(var(--wp-blur, 0px));
+  transform: scale(var(--wp-scale, 1));
+  transition:
+    filter 120ms linear,
+    transform 120ms linear;
+  will-change: transform, filter;
+}
+
+.wb-wallpaper-scrim {
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 88% 82% at 50% 42%,
+      rgba(8, 12, 22, calc(var(--wp-dim, 0.18) * 0.62)) 0%,
+      rgba(8, 12, 22, calc(var(--wp-dim, 0.18) * 1.18)) 100%
+    ),
+    rgba(8, 12, 22, calc(var(--wp-dim, 0.18) * 0.45));
 }
 
 .wb-shell {

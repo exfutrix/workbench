@@ -243,6 +243,7 @@
   }
 
   function handleInputKeydown(e: KeyboardEvent): void {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -510,6 +511,46 @@
 
   .milestone-pill:active {
     transform: scale(0.975);
+  }
+
+  :global(:root[data-theme='atmosphere']) :is(.milestone-pill, .search-capsule),
+  :global(:root[data-wallpaper='on']) :is(.milestone-pill, .search-capsule) {
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-pill-blur);
+    -webkit-backdrop-filter: var(--glass-pill-blur);
+    border: var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+
+  :global(:root[data-theme='atmosphere']) :is(.milestone-pill:hover, .search-capsule:hover),
+  :global(:root[data-wallpaper='on']) :is(.milestone-pill:hover, .search-capsule:hover) {
+    background: var(--glass-bg-hover);
+    border-color: var(--glass-border-hover);
+    box-shadow: var(--glass-shadow-hover);
+  }
+
+  :global(:root[data-theme='atmosphere']) .search-capsule:focus-within,
+  :global(:root[data-wallpaper='on']) .search-capsule:focus-within {
+    background: var(--glass-bg-hover);
+    border-color: var(--glass-border-hover);
+    box-shadow: var(--glass-shadow-hover), 0 0 0 3px var(--accent-soft);
+  }
+
+  :global(:root[data-wallpaper='on']) .milestone-pill {
+    color: var(--fg-secondary);
+  }
+
+  :global(:root[data-wallpaper='on']) .milestone-pill:hover {
+    color: var(--fg-primary);
+  }
+
+  :global(:root[data-wallpaper='on']) :is(.clock-display, .hero-date-row, .meta-sep) {
+    color: var(--fg-on-wallpaper);
+    text-shadow: var(--wallpaper-text-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']) .hero-date-row {
+    color: var(--fg-on-wallpaper-sub);
   }
 
   .search-capsule-wrap {

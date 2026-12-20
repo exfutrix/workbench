@@ -497,8 +497,8 @@ export function createDefaultState(): WorkbenchState {
       },
       wallpaper: {
         enabled: false,
-        blur: 6,
-        dim: 28,
+        blur: 0,
+        dim: 18,
         updatedAt: null,
         accentColor: null,
       },

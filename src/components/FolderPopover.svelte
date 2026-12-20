@@ -104,6 +104,7 @@
           aria-label="文件夹名称"
           onblur={commitName}
           onkeydown={(e) => {
+            if (e.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter') {
               commitName();
               (e.currentTarget as HTMLInputElement).blur();

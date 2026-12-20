@@ -151,9 +151,9 @@ export function resolveThemeColor(
   activeView: ViewLayer,
   wallpaperEnabled: boolean
 ): string {
-  if (wallpaperEnabled) return '#14171f';
+  if (wallpaperEnabled) return theme === 'dark' ? '#14171f' : '#1e2636';
   if (theme === 'atmosphere') {
-    return activeView === 'workspace' ? '#f3f0ff' : '#eef6ff';
+    return activeView === 'workspace' ? '#f3f6fb' : '#f2f6fb';
   }
   if (theme === 'paper') return '#f5f2ea';
   if (theme === 'dark') return '#0e1014';
@@ -200,10 +200,13 @@ export function applyWallpaperAccent(
   const l = Number(match[1]);
   const c = Number(match[2]);
   const h = Number(match[3]);
-  const hoverL = Math.min(0.88, l + 0.06).toFixed(3);
-  root.style.setProperty('--accent', `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)})`);
-  root.style.setProperty('--accent-hover', `oklch(${hoverL} ${c.toFixed(3)} ${h.toFixed(1)})`);
-  root.style.setProperty('--accent-soft', `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)} / 0.18)`);
+  const isDark = root.getAttribute('data-theme') === 'dark';
+  const effL = isDark ? Math.max(0.72, l) : Math.min(0.46, l);
+  const effC = isDark ? c : Math.min(0.145, c + 0.025);
+  const hoverL = isDark ? Math.min(0.88, effL + 0.06) : Math.max(0.36, effL - 0.06);
+  root.style.setProperty('--accent', `oklch(${effL.toFixed(3)} ${effC.toFixed(3)} ${h.toFixed(1)})`);
+  root.style.setProperty('--accent-hover', `oklch(${hoverL.toFixed(3)} ${effC.toFixed(3)} ${h.toFixed(1)})`);
+  root.style.setProperty('--accent-soft', `oklch(${effL.toFixed(3)} ${effC.toFixed(3)} ${h.toFixed(1)} / 0.16)`);
 }
 
 function updateThemeColorMeta(color: string): void {
@@ -247,6 +250,9 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
     localStorage.setItem(APPEARANCE_KEY, JSON.stringify(snapshot));
 
     const root = document.documentElement;
+    const isNewtab = root.getAttribute('data-page') === 'newtab';
+    const applyWallpaper = isNewtab && wallpaperEnabled;
+
     root.setAttribute('data-theme', theme);
     root.setAttribute('data-icon-size', iconSize);
     root.setAttribute('data-icon-style', iconStyle);
@@ -256,21 +262,21 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
     } else {
       root.removeAttribute('data-focus-mode');
     }
-    if (wallpaperEnabled) {
+    if (applyWallpaper) {
       root.setAttribute('data-wallpaper', 'on');
     } else {
       root.removeAttribute('data-wallpaper');
     }
     const bgMap: Record<ThemeId, string> = {
-      atmosphere: '#f8fbff',
+      atmosphere: '#f5f8fc',
       paper: '#f5f2ea',
       dark: '#0e1014',
       apple: '#f4f5f7',
     };
     root.style.backgroundColor = bgMap[theme];
     root.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-    updateThemeColorMeta(resolveThemeColor(theme, activeView, wallpaperEnabled));
-    applyWallpaperAccent(wallpaperEnabled, wallpaperAccent);
+    updateThemeColorMeta(resolveThemeColor(theme, activeView, applyWallpaper));
+    applyWallpaperAccent(applyWallpaper, wallpaperAccent);
     applyCustomCss(settings.customCss || '');
   } catch {
     // 忽略隐私模式下 localStorage 限制
@@ -446,12 +452,12 @@ function hydrateState(raw: unknown): WorkbenchState {
         enabled: Boolean(settingsSrc.wallpaper?.enabled),
         blur:
           typeof settingsSrc.wallpaper?.blur === 'number'
-            ? Math.max(0, Math.min(24, settingsSrc.wallpaper.blur))
-            : 6,
+            ? Math.max(0, Math.min(16, settingsSrc.wallpaper.blur))
+            : 0,
         dim:
           typeof settingsSrc.wallpaper?.dim === 'number'
-            ? Math.max(0, Math.min(75, settingsSrc.wallpaper.dim))
-            : 28,
+            ? Math.max(0, Math.min(45, settingsSrc.wallpaper.dim))
+            : 18,
         updatedAt:
           typeof settingsSrc.wallpaper?.updatedAt === 'number'
             ? settingsSrc.wallpaper.updatedAt

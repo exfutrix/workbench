@@ -79,6 +79,18 @@
     color: var(--accent);
   }
 
+  :global(:root[data-wallpaper='on']) .icon-btn {
+    color: var(--fg-on-wallpaper);
+    opacity: 0.78;
+    filter: drop-shadow(0 1px 4px rgba(8, 14, 28, 0.35));
+  }
+
+  :global(:root[data-wallpaper='on']) .icon-btn:hover,
+  :global(:root[data-wallpaper='on']) .icon-btn:focus-visible {
+    opacity: 1;
+    background: oklch(1 0 0 / 0.16);
+  }
+
   @media (max-width: 540px) {
     .topbar-actions {
       top: 14px;

@@ -17,8 +17,70 @@
   import { store } from '$lib/store.svelte';
   import type { SoundId } from '$lib/types';
 
+  interface Props {
+    shortcutsDisabled?: boolean;
+  }
+
+  let { shortcutsDisabled = false }: Props = $props();
+
   const DEFAULT_TITLE = 'Workbench · 个人工作台';
+  const ORIGINAL_TITLE =
+    typeof document !== 'undefined' &&
+    document.title &&
+    !document.title.includes(' · 专注中')
+      ? document.title
+      : DEFAULT_TITLE;
   const DEFAULT_TRACK_VOL = 0.45;
+
+  interface ScenePreset {
+    id: string;
+    label: string;
+    tracks: Partial<Record<SoundId, number>>;
+  }
+
+  const SCENE_PRESETS: readonly ScenePreset[] = [
+    {
+      id: 'rain-campfire',
+      label: '雨夜营火',
+      tracks: { 'light-rain': 0.45, campfire: 0.35 },
+    },
+    {
+      id: 'mountain-stream',
+      label: '山间溪林',
+      tracks: { jungle: 0.3, river: 0.4, droplets: 0.2 },
+    },
+    {
+      id: 'ocean-drizzle',
+      label: '听海微雨',
+      tracks: { waves: 0.45, 'rain-on-leaves': 0.3 },
+    },
+  ];
+
+  function restoreTitle(): void {
+    if (typeof document !== 'undefined' && document.title !== ORIGINAL_TITLE) {
+      document.title = ORIGINAL_TITLE;
+    }
+  }
+
+  function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      target.isContentEditable
+    );
+  }
+
+  function isInteractiveControl(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return Boolean(
+      target.closest(
+        'button, a, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"]'
+      )
+    );
+  }
 
   interface SoundMeta {
     id: SoundId;
@@ -74,10 +136,40 @@
       audioMod?.disposeAll();
     };
     const onKeydownCapture = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || shortcutsDisabled) {
+        return;
+      }
       if (e.key === 'Escape' && mixerOpen) {
         e.preventDefault();
         e.stopPropagation();
         mixerOpen = false;
+        return;
+      }
+      if (
+        e.defaultPrevented ||
+        e.repeat ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        isEditableTarget(e.target)
+      ) {
+        return;
+      }
+      if (e.code === 'Space' || e.key === ' ') {
+        if (isInteractiveControl(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        togglePomodoro();
+        return;
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (hasConfiguredTracks) {
+          void toggleMuteAll();
+        } else {
+          mixerOpen = !mixerOpen;
+        }
       }
     };
     window.addEventListener('pagehide', onPageHide);
@@ -112,14 +204,12 @@
 
   $effect(() => {
     if (!pomoRunning) {
-      if (typeof document !== 'undefined' && document.title !== DEFAULT_TITLE) {
-        document.title = DEFAULT_TITLE;
-      }
+      restoreTitle();
       return;
     }
 
     if (typeof document !== 'undefined') {
-      document.title = `${pomoText} · 专注中`;
+      document.title = `${pomoText} · 专注中 — Workbench`;
     }
 
     const tick = setInterval(() => {
@@ -127,9 +217,8 @@
         pomoRunning = false;
         pomoRemaining = pomoPreset * 60;
         pauseAmbientPlayback();
-        if (typeof document !== 'undefined') {
-          document.title = DEFAULT_TITLE;
-        }
+        void ensureAudioModule().then((mod) => mod?.playFocusCompleteChime());
+        restoreTitle();
         store.showToast('本轮专注已完成，起身休息片刻');
         return;
       }
@@ -137,15 +226,13 @@
       if (typeof document !== 'undefined') {
         const mins = String(Math.floor(pomoRemaining / 60)).padStart(2, '0');
         const secs = String(pomoRemaining % 60).padStart(2, '0');
-        document.title = `${mins}:${secs} · 专注中`;
+        document.title = `${mins}:${secs} · 专注中 — Workbench`;
       }
     }, 1000);
 
     return () => {
       clearInterval(tick);
-      if (typeof document !== 'undefined') {
-        document.title = DEFAULT_TITLE;
-      }
+      restoreTitle();
     };
   });
 
@@ -248,6 +335,32 @@
     store.setAmbientMuted(false);
   }
 
+  function isPresetActive(preset: ScenePreset): boolean {
+    const tracks = store.data.settings.ambientSound?.tracks;
+    if (!tracks) return false;
+    return SOUND_LIST.every((s) => {
+      const cur = tracks[s.id] ?? 0;
+      const target = preset.tracks[s.id] ?? 0;
+      return Math.abs(cur - target) < 0.015;
+    });
+  }
+
+  async function applyScenePreset(preset: ScenePreset): Promise<void> {
+    store.setAmbientTracks(preset.tracks, true);
+    const seq = ++audioSeq;
+    const mod = await ensureAudioModule();
+    if (!mod || seq !== audioSeq) return;
+    const ok = await mod.syncActiveTracks(store.data.settings.ambientSound.tracks);
+    if (seq !== audioSeq) return;
+    if (!ok) {
+      store.showToast('当前环境无法加载或播放音频素材');
+      isPlaying = false;
+      return;
+    }
+    isPlaying = true;
+    store.setAmbientMuted(false);
+  }
+
   function clearAllTracks(): void {
     pauseAmbientPlayback();
     store.clearAmbientTracks();
@@ -258,9 +371,7 @@
     pomoRunning = false;
     pomoRemaining = mins * 60;
     pauseAmbientPlayback();
-    if (typeof document !== 'undefined') {
-      document.title = DEFAULT_TITLE;
-    }
+    restoreTitle();
   }
 
   function togglePomodoro() {
@@ -274,9 +385,7 @@
     pomoRunning = false;
     pomoRemaining = pomoPreset * 60;
     pauseAmbientPlayback();
-    if (typeof document !== 'undefined') {
-      document.title = DEFAULT_TITLE;
-    }
+    restoreTitle();
   }
 
   function handleWindowPointerDown(e: PointerEvent) {
@@ -319,6 +428,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       commitFocus();
@@ -376,6 +486,7 @@
       type="button"
       class="pomo-toggle tabular"
       class:running={pomoRunning}
+      title={pomoRunning ? '暂停专注 (Space)' : '开始专注 (Space)'}
       onclick={togglePomodoro}
     >
       {#if pomoRunning}
@@ -412,6 +523,7 @@
         class:is-playing={isPlaying}
         aria-expanded={mixerOpen}
         aria-label="打开环境音景混音台"
+        title="环境音景混音台 (M 静音/恢复)"
         onclick={() => (mixerOpen = !mixerOpen)}
       >
         <AudioLines size={13} strokeWidth={1.85} />
@@ -427,7 +539,7 @@
           type="button"
           class="ambient-mute-btn"
           aria-label={isPlaying ? '一键静音' : '恢复播放'}
-          title={isPlaying ? '一键静音' : '恢复播放'}
+          title={isPlaying ? '一键静音 (M)' : '恢复播放 (M)'}
           onclick={() => void toggleMuteAll()}
         >
           {#if isPlaying}
@@ -445,8 +557,24 @@
           class="mixer-popover"
           role="dialog"
           aria-label="7 轨环境音景混音台"
-          transition:popSoft={{ duration: 200, y: -4, scale: 0.97 }}
+          transition:popSoft={{ duration: 200, y: 6, scale: 0.97 }}
         >
+          <div class="mixer-presets" role="group" aria-label="一键场景预设">
+            {#each SCENE_PRESETS as preset (preset.id)}
+              <button
+                type="button"
+                class="mixer-preset-pill"
+                class:active={isPresetActive(preset)}
+                data-preset-id={preset.id}
+                onclick={() => void applyScenePreset(preset)}
+              >
+                {preset.label}
+              </button>
+            {/each}
+          </div>
+
+          <div class="mixer-divider" aria-hidden="true"></div>
+
           <div class="mixer-section">
             <div class="mixer-kicker">自然</div>
             {#each NATURE_SOUNDS as s (s.id)}
@@ -644,13 +772,11 @@
     height: 36px;
     padding: 0 6px;
     border-radius: var(--r-pill);
-    background: oklch(1 0 0 / 0.66);
-    backdrop-filter: blur(24px) saturate(1.45);
-    -webkit-backdrop-filter: blur(24px) saturate(1.45);
-    border: 1px solid oklch(1 0 0 / 0.72);
-    box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.85),
-      0 10px 26px -10px oklch(0.35 0.04 265 / 0.10);
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-pill-blur);
+    -webkit-backdrop-filter: var(--glass-pill-blur);
+    border: var(--glass-border);
+    box-shadow: var(--glass-pill-shadow);
   }
 
   :global(:root[data-theme='dark']) .pomo-capsule,
@@ -765,13 +891,51 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    background: oklch(1 0 0 / 0.62);
-    backdrop-filter: blur(24px) saturate(1.45);
-    -webkit-backdrop-filter: blur(24px) saturate(1.45);
-    border: 1px solid oklch(1 0 0 / 0.72);
-    box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.85),
-      0 10px 24px -12px oklch(0.35 0.04 265 / 0.10);
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-pill-blur);
+    -webkit-backdrop-filter: var(--glass-pill-blur);
+    border: var(--glass-border);
+    box-shadow: var(--glass-pill-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']) .pomo-capsule,
+  :global(:root[data-wallpaper='on']) .ambient-bar {
+    backdrop-filter: var(--glass-pill-blur);
+    -webkit-backdrop-filter: var(--glass-pill-blur);
+  }
+
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .mixer-popover {
+    background: oklch(1 0 0 / 0.64);
+    border: var(--glass-border);
+    box-shadow: var(--glass-shadow-hover);
+  }
+
+  :global(:root[data-wallpaper='on'][data-theme='dark']) .mixer-popover {
+    background: oklch(0.16 0.015 255 / 0.62);
+    border: var(--glass-border);
+    box-shadow: var(--glass-shadow-hover);
+  }
+
+  :global(:root[data-wallpaper='on']) .focus-clock-time,
+  :global(:root[data-wallpaper='on']) .focus-input,
+  :global(:root[data-wallpaper='on']) .focus-exit {
+    color: var(--fg-on-wallpaper);
+    text-shadow: var(--wallpaper-text-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']) .focus-date-row,
+  :global(:root[data-wallpaper='on']) .focus-label,
+  :global(:root[data-wallpaper='on']) .meta-sep {
+    color: var(--fg-on-wallpaper-sub);
+    text-shadow: var(--wallpaper-text-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']) .focus-input {
+    border-bottom-color: oklch(1 0 0 / 0.42);
+  }
+
+  :global(:root[data-wallpaper='on']) .focus-input::placeholder {
+    color: oklch(0.95 0.005 245 / 0.68);
   }
 
   .ambient-trigger {
@@ -847,7 +1011,8 @@
 
   .mixer-anchor {
     position: absolute;
-    top: calc(100% + 10px);
+    bottom: calc(100% + 10px);
+    top: auto;
     left: 50%;
     transform: translateX(-50%);
     z-index: 80;
@@ -855,16 +1020,80 @@
 
   .mixer-popover {
     width: min(350px, calc(100vw - 32px));
-    padding: 14px 16px 12px;
+    max-height: min(420px, calc(100dvh - 110px));
+    overflow-y: auto;
+    padding: 10px 14px 9px;
     border-radius: 20px;
     background: oklch(1 0 0 / 0.80);
-    backdrop-filter: blur(28px) saturate(1.5);
-    -webkit-backdrop-filter: blur(28px) saturate(1.5);
-    border: 1px solid oklch(1 0 0 / 0.80);
-    box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.92),
-      0 22px 50px -14px oklch(0.30 0.04 265 / 0.20);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: var(--glass-border);
+    box-shadow: var(--glass-shadow-hover);
     text-align: left;
+  }
+
+  .mixer-presets {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 2px;
+  }
+
+  .mixer-preset-pill {
+    flex: 1;
+    min-width: 0;
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid oklch(0.86 0.014 242 / 0.38);
+    border-radius: var(--r-pill);
+    background: oklch(0.965 0.008 242 / 0.62);
+    color: var(--fg-secondary);
+    font-size: 0.71875rem;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.75);
+    transition:
+      background-color 150ms var(--ease-smooth),
+      border-color 150ms var(--ease-smooth),
+      color 150ms var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
+  }
+
+  .mixer-preset-pill:hover {
+    background: oklch(1 0 0 / 0.82);
+    color: var(--fg-primary);
+  }
+
+  .mixer-preset-pill:active {
+    transform: scale(0.97);
+  }
+
+  .mixer-preset-pill.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in oklch, var(--accent) 32%, transparent);
+    color: var(--accent);
+    font-weight: 600;
+    box-shadow: none;
+  }
+
+  :global(:root[data-theme='dark']) .mixer-preset-pill {
+    background: oklch(1 0 0 / 0.06);
+    border-color: oklch(1 0 0 / 0.10);
+    color: var(--fg-secondary);
+    box-shadow: none;
+  }
+
+  :global(:root[data-theme='dark']) .mixer-preset-pill:hover {
+    background: oklch(1 0 0 / 0.11);
+    color: var(--fg-primary);
+  }
+
+  :global(:root[data-theme='dark']) .mixer-preset-pill.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in oklch, var(--accent) 42%, transparent);
+    color: var(--accent);
   }
 
   .mixer-section {
@@ -892,7 +1121,7 @@
     grid-template-columns: 112px minmax(0, 1fr) 34px;
     align-items: center;
     gap: 8px;
-    padding: 3px 4px;
+    padding: 2px 4px;
     border-radius: 10px;
   }
 

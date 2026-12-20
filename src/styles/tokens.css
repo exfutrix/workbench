@@ -32,26 +32,26 @@
   --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out: var(--ease-smooth);
 
-  /* 默认：晴空幻光（纯白无边框悬浮 + 冰川浅蓝/淡紫双态氛围光） */
-  --bg-canvas: #f8fbff;
-  --bg-canvas-layer: #f8fbff;
+  /* 默认：冰川光学（Glacial Optics / macOS Liquid Glass） */
+  --bg-canvas: #f5f8fc;
+  --bg-canvas-layer: oklch(0.978 0.005 242);
   --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
-  --bg-subtle: rgba(15, 23, 42, 0.045);
-  --bg-hover: rgba(15, 23, 42, 0.075);
+  --bg-subtle: oklch(0.24 0.02 248 / 0.05);
+  --bg-hover: oklch(0.24 0.02 248 / 0.085);
   --bg-active-pill: #ffffff;
-  --fg-active-pill: #14181f;
+  --fg-active-pill: oklch(0.19 0.018 250);
 
-  --fg-primary: #14181f;
-  --fg-secondary: #475266;
-  --fg-muted: #5c687d;
+  --fg-primary: oklch(0.19 0.018 250);
+  --fg-secondary: oklch(0.36 0.022 248);
+  --fg-muted: oklch(0.46 0.022 248);
 
-  --border-hairline: rgba(15, 23, 42, 0.07);
-  --border-strong: rgba(15, 23, 42, 0.14);
-  --card-border: rgba(255, 255, 255, 0.85);
-  --list-divider: rgba(15, 23, 42, 0.06);
-  --list-row-hover: rgba(15, 23, 42, 0.035);
-  --inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --border-hairline: oklch(0.30 0.02 248 / 0.085);
+  --border-strong: oklch(0.30 0.02 248 / 0.16);
+  --card-border: oklch(0.84 0.018 242 / 0.48);
+  --list-divider: oklch(0.30 0.02 248 / 0.065);
+  --list-row-hover: oklch(0.30 0.02 248 / 0.036);
+  --inset-top: inset 0 1px 0 oklch(1 0 0 / 0.96);
 
   --accent: oklch(0.50 0.155 256);
   --accent-hover: oklch(0.44 0.165 256);
@@ -65,20 +65,14 @@
 
   --backdrop: rgba(15, 23, 42, 0.24);
   --drawer-backdrop: rgba(15, 23, 42, 0.08);
-  --spotlight-backdrop: rgba(244, 248, 255, 0.56);
+  --spotlight-backdrop: oklch(0.978 0.005 242 / 0.62);
   --toast-bg: #14181f;
   --toast-fg: #f8fbff;
 
-  /* 晴空幻光：环境色柔光双层阴影 */
-  --shadow-pill: 0 8px 28px -6px rgba(96, 128, 185, 0.14),
-    0 2px 8px -2px rgba(96, 128, 185, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  --shadow-pill-hover: 0 12px 34px -6px rgba(96, 128, 185, 0.20),
-    0 3px 10px -2px rgba(96, 128, 185, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96);
-  --shadow-card: 0 12px 36px -10px rgba(96, 128, 185, 0.13),
-    0 2px 10px -2px rgba(96, 128, 185, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  /* 冰川光学：315° 定向镜面内高光 + 物理接触影 + 大范围环境散射影 */
+  --shadow-card: var(--glass-shadow);
+  --shadow-pill: var(--glass-shadow);
+  --shadow-pill-hover: var(--glass-shadow-hover);
   --shadow-tile: 0 10px 22px -10px rgba(24, 39, 75, 0.24),
     0 2px 6px -1px rgba(24, 39, 75, 0.10),
     inset 0 1px 0 rgba(255, 255, 255, 0.26);
@@ -94,41 +88,35 @@
   --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent);
 }
 
-/* 1. 晴空幻光（旗舰默认：纯白无边框悬浮 + 双态氛围光） */
+/* 1. 冰川光学（旗舰默认：高明度冰雾天空 + 315° 液态玻璃） */
 :root[data-theme='atmosphere'] {
-  --bg-canvas: #f8fbff;
-  --bg-canvas-layer: #f8fbff;
+  --bg-canvas: #f5f8fc;
+  --bg-canvas-layer: oklch(0.978 0.005 242);
   --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
-  --bg-subtle: rgba(15, 23, 42, 0.045);
-  --bg-hover: rgba(15, 23, 42, 0.075);
+  --bg-subtle: oklch(0.24 0.02 248 / 0.05);
+  --bg-hover: oklch(0.24 0.02 248 / 0.085);
   --bg-active-pill: #ffffff;
-  --fg-active-pill: #14181f;
+  --fg-active-pill: oklch(0.19 0.018 250);
 
-  --fg-primary: #14181f;
-  --fg-secondary: #475266;
-  --fg-muted: #5c687d;
+  --fg-primary: oklch(0.19 0.018 250);
+  --fg-secondary: oklch(0.36 0.022 248);
+  --fg-muted: oklch(0.46 0.022 248);
 
-  --border-hairline: rgba(15, 23, 42, 0.07);
-  --border-strong: rgba(15, 23, 42, 0.14);
-  --card-border: rgba(255, 255, 255, 0.85);
-  --list-divider: rgba(15, 23, 42, 0.06);
-  --list-row-hover: rgba(15, 23, 42, 0.032);
+  --border-hairline: oklch(0.30 0.02 248 / 0.085);
+  --border-strong: oklch(0.30 0.02 248 / 0.16);
+  --card-border: oklch(0.84 0.018 242 / 0.48);
+  --list-divider: oklch(0.30 0.02 248 / 0.065);
+  --list-row-hover: oklch(0.30 0.02 248 / 0.036);
 }
 
-/* 工作台态下阴影倾向同步切为淡靛紫柔光（专注态保持冰川浅蓝） */
+/* 工作台态保持统一清冷冰雾基底（无紫底染色），仅微调冷蓝靛强调色 */
 :root[data-theme='atmosphere'][data-view='workspace']:not([data-focus-mode='on']) {
-  --bg-canvas: #faf9ff;
-  --bg-canvas-layer: #faf9ff;
-  --accent: oklch(0.49 0.145 274);
-  --accent-hover: oklch(0.43 0.155 274);
-  --accent-soft: rgba(94, 86, 214, 0.10);
-  --shadow-pill: 0 8px 28px -6px rgba(108, 100, 185, 0.14),
-    0 2px 8px -2px rgba(108, 100, 185, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  --shadow-card: 0 14px 38px -10px rgba(108, 100, 185, 0.13),
-    0 2px 10px -2px rgba(108, 100, 185, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --bg-canvas: #f5f8fc;
+  --bg-canvas-layer: oklch(0.978 0.005 242);
+  --accent: oklch(0.49 0.145 258);
+  --accent-hover: oklch(0.43 0.155 258);
+  --accent-soft: oklch(0.49 0.145 258 / 0.10);
 }
 
 /* 2. 宣纸书房（温润暖宣纸 + 朱砂印章） */
@@ -285,24 +273,52 @@
   --tile-label-max: 116px;
 }
 
-/* 启用预烘焙壁纸时自适应高可读性表面（零实时全屏 backdrop-filter） */
-:root[data-wallpaper='on'] {
+/* 启用本地壁纸：浅色 Liquid Glass 与深色 Liquid Glass 双态高可读语义变量 */
+:root[data-wallpaper='on']:not([data-theme='dark']) {
+  --bg-wallpaper-fallback: #1e2636;
+  --bg-canvas: oklch(0.965 0.005 245);
+  --bg-canvas-layer: oklch(0.965 0.005 245);
+  --fg-primary: oklch(0.14 0.018 250);
+  --fg-secondary: oklch(0.24 0.022 248);
+  --fg-muted: oklch(0.30 0.024 248);
+  --fg-active-pill: oklch(0.14 0.018 250);
+  --fg-on-wallpaper: oklch(0.99 0.004 245);
+  --fg-on-wallpaper-sub: oklch(0.96 0.006 245 / 0.94);
+  --wallpaper-text-shadow: 0 1px 10px rgba(6, 12, 24, 0.62), 0 1px 3px rgba(6, 12, 24, 0.45);
+  --bg-surface: oklch(1 0 0 / 0.80);
+  --bg-elevated: oklch(0.99 0.003 245 / 0.96);
+  --bg-subtle: oklch(0.22 0.02 248 / 0.10);
+  --bg-hover: oklch(0.22 0.02 248 / 0.16);
+  --border-hairline: oklch(1 0 0 / 0.36);
+  --border-strong: oklch(0.18 0.025 248 / 0.32);
+  --card-border: oklch(1 0 0 / 0.46);
+  --list-divider: oklch(0.18 0.025 248 / 0.14);
+  --list-row-hover: oklch(1 0 0 / 0.30);
+  --bg-active-pill: oklch(1 0 0 / 0.50);
+  --drawer-backdrop: rgba(8, 14, 28, 0.22);
+  --spotlight-backdrop: rgba(14, 22, 38, 0.32);
+}
+
+:root[data-wallpaper='on'][data-theme='dark'] {
   --bg-canvas: #14171f;
   --bg-canvas-layer: #14171f;
-  --fg-primary: oklch(0.965 0.004 250);
-  --fg-secondary: oklch(0.875 0.008 250);
-  --fg-muted: oklch(0.790 0.010 250);
-  --bg-surface: rgba(24, 27, 34, 0.80);
-  --bg-elevated: oklch(0.205 0.009 262);
+  --fg-primary: oklch(0.96 0.005 250);
+  --fg-secondary: oklch(0.86 0.009 250);
+  --fg-muted: oklch(0.76 0.011 250);
+  --fg-active-pill: oklch(0.97 0.004 250);
+  --fg-on-wallpaper: oklch(0.99 0.004 250);
+  --fg-on-wallpaper-sub: oklch(0.95 0.006 250 / 0.92);
+  --wallpaper-text-shadow: 0 1px 12px rgba(0, 0, 0, 0.65), 0 1px 3px rgba(0, 0, 0, 0.48);
+  --bg-surface: oklch(0.16 0.015 255 / 0.42);
+  --bg-elevated: oklch(0.18 0.012 260 / 0.94);
   --bg-subtle: rgba(255, 255, 255, 0.14);
   --bg-hover: rgba(255, 255, 255, 0.20);
-  --border-hairline: rgba(255, 255, 255, 0.14);
-  --border-strong: rgba(255, 255, 255, 0.24);
-  --card-border: rgba(255, 255, 255, 0.14);
-  --list-divider: rgba(255, 255, 255, 0.10);
-  --list-row-hover: rgba(255, 255, 255, 0.08);
-  --bg-active-pill: rgba(255, 255, 255, 0.92);
-  --fg-active-pill: #14181f;
+  --border-hairline: rgba(255, 255, 255, 0.18);
+  --border-strong: rgba(255, 255, 255, 0.32);
+  --card-border: rgba(255, 255, 255, 0.18);
+  --list-divider: rgba(255, 255, 255, 0.12);
+  --list-row-hover: rgba(255, 255, 255, 0.09);
+  --bg-active-pill: oklch(0.16 0.015 255 / 0.42);
   --drawer-backdrop: rgba(4, 6, 10, 0.42);
   --spotlight-backdrop: rgba(8, 10, 16, 0.52);
 }

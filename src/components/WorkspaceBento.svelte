@@ -250,6 +250,7 @@
   }
 
   function handleTodoKeydown(e: KeyboardEvent) {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -304,6 +305,7 @@
   }
 
   function handleSnippetComposerKeydown(e: KeyboardEvent) {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -793,18 +795,16 @@
     min-width: 0;
   }
 
-  /* 苹果级通透毛玻璃层（Apple Vibrancy） */
+  /* 冰川光学：统一液态玻璃层（315° 定向高光 + 双层物理投影） */
   .card {
     display: flex;
     flex-direction: column;
-    background: oklch(1 0 0 / 0.66);
-    backdrop-filter: blur(24px) saturate(1.45);
-    -webkit-backdrop-filter: blur(24px) saturate(1.45);
-    border: 1px solid oklch(1 0 0 / 0.72);
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: var(--glass-border);
     border-radius: 22px;
-    box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.85),
-      0 12px 32px -12px oklch(0.35 0.04 265 / 0.08);
+    box-shadow: var(--glass-shadow);
     padding: 18px 20px;
     min-width: 0;
     overflow: hidden;
@@ -820,6 +820,61 @@
       0 16px 38px -12px rgba(0, 0, 0, 0.50);
   }
 
+  :global(:root[data-theme='dark'][data-wallpaper='on']) .card {
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .card-milestone {
+    background: linear-gradient(
+      135deg,
+      oklch(1 0 0 / 0.48) 0%,
+      oklch(0.97 0.018 228 / 0.34) 55%,
+      oklch(0.96 0.020 245 / 0.38) 100%
+    );
+    border: var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+
+  :global(:root[data-theme='dark'][data-wallpaper='on']) .card-milestone {
+    background: linear-gradient(
+      142deg,
+      oklch(0.22 0.042 244 / 0.46) 0%,
+      oklch(0.16 0.022 260 / 0.42) 56%,
+      oklch(0.20 0.036 286 / 0.46) 100%
+    );
+    border: var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .service-tile,
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .scratchpad-input {
+    background: oklch(1 0 0 / 0.38);
+    border-color: oklch(1 0 0 / 0.46);
+  }
+
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .service-tile:hover {
+    background: oklch(1 0 0 / 0.56);
+    border-color: oklch(1 0 0 / 0.66);
+  }
+
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .service-alt-btn {
+    background: oklch(0.20 0.03 248 / 0.14);
+    color: oklch(0.16 0.04 248);
+  }
+
+  :global(:root[data-theme='dark'][data-wallpaper='on']) .service-alt-btn {
+    background: oklch(1 0 0 / 0.16);
+    color: oklch(0.97 0.01 245);
+  }
+
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .scratchpad-input:focus {
+    background: oklch(1 0 0 / 0.56);
+  }
+
   :global(:root[data-theme='paper']) .card {
     background: oklch(0.99 0.005 82 / 0.72);
     border-color: oklch(1 0 0 / 0.66);
@@ -830,23 +885,26 @@
     border-color: oklch(1 0 0 / 0.78);
   }
 
-  /* 左上情绪主卡：液态玻璃折射主锚点 */
+  /* 左上情绪主卡：折射棱镜玻璃（靠光感通透度而非重色块立锚） */
   .card-milestone {
     flex: 0 0 auto;
     position: relative;
     background: linear-gradient(
-      138deg,
-      oklch(0.945 0.044 240 / 0.54) 0%,
-      oklch(0.966 0.026 266 / 0.48) 52%,
-      oklch(0.942 0.046 290 / 0.56) 100%
+      135deg,
+      oklch(1 0 0 / 0.86) 0%,
+      oklch(0.968 0.018 228 / 0.62) 52%,
+      oklch(0.955 0.022 245 / 0.68) 100%
     );
-    backdrop-filter: blur(26px) saturate(1.65);
-    -webkit-backdrop-filter: blur(26px) saturate(1.65);
-    border-color: oklch(1 0 0 / 0.82);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid oklch(0.82 0.026 232 / 0.56);
     box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.94),
-      inset 0 -1px 0 oklch(0.84 0.04 268 / 0.22),
-      0 14px 36px -12px oklch(0.45 0.06 268 / 0.14);
+      inset 0 1px 0 oklch(1 0 0 / 1),
+      inset 1px 0 0 oklch(1 0 0 / 0.78),
+      inset 0 -1px 0 oklch(0.80 0.028 236 / 0.22),
+      0 1px 2px oklch(0.28 0.025 245 / 0.06),
+      0 4px 10px -2px oklch(0.30 0.03 245 / 0.05),
+      0 22px 46px -16px oklch(0.32 0.04 240 / 0.10);
   }
 
   .card-milestone::before {
@@ -854,10 +912,10 @@
     position: absolute;
     inset: 0;
     background: linear-gradient(
-      128deg,
-      oklch(1 0 0 / 0.36) 0%,
-      oklch(1 0 0 / 0.04) 42%,
-      transparent 68%
+      135deg,
+      oklch(1 0 0 / 0.52) 0%,
+      oklch(0.97 0.016 225 / 0.10) 36%,
+      transparent 62%
     );
     pointer-events: none;
   }
@@ -1211,15 +1269,16 @@
   .service-tile {
     position: relative;
     border-radius: 14px;
-    border: 1px solid oklch(1 0 0 / 0.62);
-    background: oklch(1 0 0 / 0.48);
-    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.68);
+    border: 1px solid oklch(0.85 0.015 242 / 0.42);
+    background: oklch(0.962 0.009 242 / 0.62);
+    box-shadow:
+      inset 0 1px 2px oklch(0.32 0.025 245 / 0.055),
+      inset 0 -1px 0 oklch(1 0 0 / 0.72);
     min-width: 0;
     transition:
       background-color var(--dur-mid) var(--ease-smooth),
       border-color var(--dur-mid) var(--ease-smooth),
-      box-shadow var(--dur-mid) var(--ease-smooth),
-      transform 140ms var(--ease-smooth);
+      box-shadow var(--dur-mid) var(--ease-smooth);
   }
 
   :global(:root[data-theme='dark']) .service-tile {
@@ -1229,12 +1288,12 @@
   }
 
   .service-tile:hover {
-    background: oklch(1 0 0 / 0.76);
-    border-color: oklch(1 0 0 / 0.88);
+    background: oklch(1 0 0 / 0.86);
+    border-color: var(--glass-border-hover);
     box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.90),
-      0 6px 18px -8px oklch(0.35 0.05 265 / 0.14);
-    transform: translateY(-1px);
+      var(--glass-specular-hover),
+      0 1px 2px oklch(0.28 0.025 245 / 0.05),
+      0 8px 20px -8px oklch(0.32 0.035 245 / 0.10);
   }
 
   :global(:root[data-theme='dark']) .service-tile:hover {
@@ -1601,14 +1660,30 @@
     min-height: 112px;
     max-height: 260px;
     resize: none;
-    border: none;
+    border-radius: 12px;
+    border: 1px solid oklch(0.86 0.014 242 / 0.35);
     outline: none;
-    background: transparent;
+    background: oklch(0.965 0.008 242 / 0.58);
     color: var(--fg-primary);
     font-size: 0.8125rem;
     line-height: 1.65;
-    padding: 2px 0;
+    padding: 10px 12px;
+    box-shadow: inset 0 1px 2px oklch(0.32 0.02 245 / 0.04);
+    transition:
+      background-color var(--dur-mid) var(--ease-smooth),
+      border-color var(--dur-mid) var(--ease-smooth);
+  }
+
+  .scratchpad-input:focus {
+    background: oklch(1 0 0 / 0.78);
+    border-color: color-mix(in oklch, var(--accent) 38%, oklch(0.86 0.014 242 / 0.4));
+  }
+
+  :global(:root[data-theme='dark']) .scratchpad-input {
+    background: transparent;
+    border-color: transparent;
     box-shadow: none;
+    padding: 2px 0;
   }
 
   .scratchpad-input::placeholder {

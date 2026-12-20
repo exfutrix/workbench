@@ -212,6 +212,25 @@ class WorkbenchStore {
     this.persist(false);
   }
 
+  setAmbientTracks(
+    nextTracks: Partial<Record<SoundId, number>>,
+    unmute = true
+  ): void {
+    const base = createDefaultAmbientTracks();
+    for (const key of Object.keys(base) as SoundId[]) {
+      const raw = nextTracks[key];
+      base[key] =
+        typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+          ? Math.max(0.05, Math.min(1, raw))
+          : 0;
+    }
+    this.data.settings.ambientSound = {
+      muted: unmute ? false : this.data.settings.ambientSound.muted,
+      tracks: base,
+    };
+    this.persist(false);
+  }
+
   setAmbientMuted(muted: boolean): void {
     if (this.data.settings.ambientSound.muted === muted) return;
     this.data.settings.ambientSound.muted = muted;
@@ -807,7 +826,7 @@ class WorkbenchStore {
     return Math.max(sMax, fMax);
   }
 
-  // ===== 预烘焙壁纸控制 =====
+  // ===== 本地壁纸控制（IndexedDB Blob + 实时 GPU CSS 渲染） =====
 
   async uploadWallpaper(file: File): Promise<{ ok: boolean; error?: string }> {
     const { blur, dim } = this.data.settings.wallpaper;
@@ -816,7 +835,7 @@ class WorkbenchStore {
     if (!res.ok) return res;
 
     if (this.wallpaperUrl) URL.revokeObjectURL(this.wallpaperUrl);
-    this.wallpaperUrl = await wpMod.loadBakedWallpaperUrl();
+    this.wallpaperUrl = await wpMod.loadWallpaperUrl();
     this.data.settings.wallpaper.enabled = true;
     this.data.settings.wallpaper.accentColor = res.accentColor ?? null;
     this.data.settings.wallpaper.updatedAt = Date.now();
@@ -824,33 +843,29 @@ class WorkbenchStore {
     this.persist(false);
     void this.refreshStorageDiagnostics();
     this.showToast(
-      res.accentColor ? '壁纸已预烘焙并自动提取强调色' : '壁纸已离线预烘焙并启用'
+      res.accentColor ? '已启用本地壁纸并自动提取强调色' : '已启用本地壁纸'
     );
     return { ok: true };
   }
 
-  async updateWallpaperParams(
+  updateWallpaperParams(
     blur: number,
     dim: number,
-    enabled?: boolean
-  ): Promise<void> {
-    this.data.settings.wallpaper.blur = blur;
-    this.data.settings.wallpaper.dim = dim;
+    enabled?: boolean,
+    persistNow = true
+  ): void {
+    const safeBlur = Math.max(0, Math.min(16, Math.round(blur)));
+    const safeDim = Math.max(0, Math.min(45, Math.round(dim)));
+    this.data.settings.wallpaper.blur = safeBlur;
+    this.data.settings.wallpaper.dim = safeDim;
     if (typeof enabled === 'boolean') {
       this.data.settings.wallpaper.enabled = enabled;
     }
-
-    if (this.data.settings.wallpaper.enabled) {
-      const wpMod = await import('./wallpaper');
-      const baked = await wpMod.rebakeWallpaper(blur, dim);
-      if (baked) {
-        if (this.wallpaperUrl) URL.revokeObjectURL(this.wallpaperUrl);
-        this.wallpaperUrl = URL.createObjectURL(baked);
-        this.data.settings.wallpaper.updatedAt = Date.now();
-      }
+    if (persistNow) {
+      this.data.settings.wallpaper.updatedAt = Date.now();
+      syncAppearanceSnapshot(this.data.settings);
+      this.persist(false);
     }
-    syncAppearanceSnapshot(this.data.settings);
-    this.persist(false);
   }
 
   async removeWallpaper(): Promise<void> {
@@ -866,7 +881,7 @@ class WorkbenchStore {
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
     void this.refreshStorageDiagnostics();
-    this.showToast('已清除自定义壁纸');
+    this.showToast('已恢复纯光影背景');
   }
 
   // ===== Chrome 书签导入（纯前端 DOMParser，按需懒加载） =====

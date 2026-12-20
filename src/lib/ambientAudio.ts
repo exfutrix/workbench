@@ -12,11 +12,19 @@ let ctx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let compressor: DynamicsCompressorNode | null = null;
 let suspendTimer: number | null = null;
+let chimeUntilMs = 0;
+let playbackEpoch = 0;
+
+interface PendingStop {
+  timer: number;
+  node: TrackNode;
+}
 
 const bufferCache = new Map<SoundId, AudioBuffer>();
 const inflightLoads = new Map<SoundId, Promise<AudioBuffer | null>>();
 const activeTracks = new Map<SoundId, TrackNode>();
-const stopTimers = new Map<SoundId, number>();
+const stopTimers = new Map<SoundId, PendingStop>();
+const desiredVolumes = new Map<SoundId, number>();
 
 function getAudioContextCtor(): typeof AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -118,24 +126,48 @@ async function loadTrackBuffer(
   return job;
 }
 
-function scheduleSuspendIfIdle(): void {
+function scheduleSuspendIfIdle(minDelayMs?: number): void {
   if (suspendTimer !== null) {
     window.clearTimeout(suspendTimer);
     suspendTimer = null;
   }
+  const baseWait = minDelayMs ?? Math.round((FADE_SEC + 0.1) * 1000);
+  const chimeWait = Math.max(0, chimeUntilMs - Date.now()) + 120;
+  const waitMs = Math.max(baseWait, chimeWait);
   suspendTimer = window.setTimeout(() => {
     suspendTimer = null;
-    if (activeTracks.size === 0 && ctx && ctx.state === 'running') {
+    if (
+      activeTracks.size === 0 &&
+      Date.now() >= chimeUntilMs &&
+      ctx &&
+      ctx.state === 'running'
+    ) {
       void ctx.suspend().catch(() => {});
     }
-  }, Math.round((FADE_SEC + 0.1) * 1000));
+  }, waitMs);
+}
+
+function disposeTrackNode(node: TrackNode): void {
+  try {
+    node.source.stop();
+  } catch {
+    // 已停止
+  }
+  try {
+    node.source.disconnect();
+    node.gain.disconnect();
+  } catch {
+    // 已断开
+  }
 }
 
 function cancelPendingStop(id: SoundId): void {
-  const timer = stopTimers.get(id);
-  if (timer !== undefined) {
-    window.clearTimeout(timer);
+  const pending = stopTimers.get(id);
+  if (pending !== undefined) {
+    window.clearTimeout(pending.timer);
     stopTimers.delete(id);
+    // 立即释放淡出中的旧节点，防止快速关->开(<340ms)泄漏永久循环节点
+    disposeTrackNode(pending.node);
   }
 }
 
@@ -157,19 +189,9 @@ function stopTrackNode(id: SoundId): void {
   }
   const timer = window.setTimeout(() => {
     stopTimers.delete(id);
-    try {
-      node.source.stop();
-    } catch {
-      // 已停止
-    }
-    try {
-      node.source.disconnect();
-      node.gain.disconnect();
-    } catch {
-      // 已断开
-    }
+    disposeTrackNode(node);
   }, Math.round((FADE_SEC + 0.06) * 1000));
-  stopTimers.set(id, timer);
+  stopTimers.set(id, { timer, node });
   if (activeTracks.size === 0) {
     scheduleSuspendIfIdle();
   }
@@ -180,6 +202,7 @@ export async function setTrackVolume(
   volume: number
 ): Promise<boolean> {
   const clamped = clampVol(volume);
+  desiredVolumes.set(id, clamped);
   if (clamped <= 0) {
     stopTrackNode(id);
     return true;
@@ -188,20 +211,31 @@ export async function setTrackVolume(
   const ac = ensureGraph();
   if (!ac || !masterGain) return false;
 
+  const myEpoch = playbackEpoch;
+
   if (suspendTimer !== null) {
     window.clearTimeout(suspendTimer);
     suspendTimer = null;
   }
 
   try {
-    if (ac.state === 'suspended') {
+    if (ac.state !== 'running') {
       await ac.resume();
     }
   } catch {
     return false;
   }
 
-  const targetGain = toPerceptualGain(clamped);
+  if (
+    myEpoch !== playbackEpoch ||
+    ac !== ctx ||
+    !masterGain ||
+    (desiredVolumes.get(id) ?? 0) <= 0
+  ) {
+    return false;
+  }
+
+  const targetGain = toPerceptualGain(desiredVolumes.get(id) ?? clamped);
   const now = ac.currentTime;
 
   const existing = activeTracks.get(id);
@@ -214,13 +248,22 @@ export async function setTrackVolume(
   }
 
   const buffer = await loadTrackBuffer(ac, id);
-  if (!buffer || !ctx || !masterGain) return false;
+  if (
+    !buffer ||
+    myEpoch !== playbackEpoch ||
+    ac !== ctx ||
+    !masterGain ||
+    (desiredVolumes.get(id) ?? 0) <= 0
+  ) {
+    return false;
+  }
 
+  const finalGain = toPerceptualGain(desiredVolumes.get(id) ?? clamped);
   const raceExisting = activeTracks.get(id);
   if (raceExisting) {
     const t = ctx.currentTime;
     raceExisting.gain.gain.cancelScheduledValues(t);
-    raceExisting.gain.gain.setTargetAtTime(targetGain, t, 0.06);
+    raceExisting.gain.gain.setTargetAtTime(finalGain, t, 0.06);
     return true;
   }
 
@@ -232,7 +275,7 @@ export async function setTrackVolume(
 
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.0001, startAt);
-  gain.gain.linearRampToValueAtTime(targetGain, startAt + FADE_SEC);
+  gain.gain.linearRampToValueAtTime(finalGain, startAt + FADE_SEC);
 
   masterGain.gain.cancelScheduledValues(startAt);
   masterGain.gain.setTargetAtTime(1, startAt, 0.05);
@@ -249,13 +292,26 @@ export async function syncActiveTracks(
   tracks: Record<SoundId, number>
 ): Promise<boolean> {
   const entries = Object.entries(tracks) as Array<[SoundId, number]>;
+  const activeEntries: Array<[SoundId, number]> = [];
+  for (const [id, vol] of entries) {
+    const clamped = clampVol(vol);
+    if (clamped > 0) {
+      activeEntries.push([id, clamped]);
+    } else {
+      desiredVolumes.set(id, 0);
+      stopTrackNode(id);
+    }
+  }
+  if (activeEntries.length === 0) return false;
   const results = await Promise.all(
-    entries.map(([id, vol]) => setTrackVolume(id, vol))
+    activeEntries.map(([id, vol]) => setTrackVolume(id, vol))
   );
   return results.some(Boolean);
 }
 
 export function pauseAll(): void {
+  playbackEpoch++;
+  desiredVolumes.clear();
   const ac = ctx;
   const mg = masterGain;
   const ids = Array.from(activeTracks.keys());
@@ -279,27 +335,92 @@ export function pauseAll(): void {
   scheduleSuspendIfIdle();
 }
 
-export function disposeAll(): void {
+export async function playFocusCompleteChime(): Promise<void> {
+  const ac = ensureGraph();
+  if (!ac || !compressor) return;
+
   if (suspendTimer !== null) {
     window.clearTimeout(suspendTimer);
     suspendTimer = null;
   }
-  for (const timer of stopTimers.values()) {
-    window.clearTimeout(timer);
+
+  try {
+    if (ac.state === 'suspended') {
+      await ac.resume();
+    }
+  } catch {
+    return;
+  }
+
+  try {
+    const now = ac.currentTime;
+    const attackSec = 0.025;
+    const decaySec = 1.8;
+    const stopAt = now + attackSec + decaySec + 0.05;
+
+    const osc1 = ac.createOscillator();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(528, now);
+
+    const osc2 = ac.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(1056, now);
+
+    const harmGain = ac.createGain();
+    harmGain.gain.setValueAtTime(0.26, now);
+
+    const chimeGain = ac.createGain();
+    chimeGain.gain.setValueAtTime(0.0001, now);
+    chimeGain.gain.linearRampToValueAtTime(0.11, now + attackSec);
+    chimeGain.gain.exponentialRampToValueAtTime(0.0001, now + attackSec + decaySec);
+
+    osc1.connect(chimeGain);
+    osc2.connect(harmGain);
+    harmGain.connect(chimeGain);
+    // 直连限幅器，绕过 masterGain，避免暂停背景音时的淡出压掉结束钵盂余韵
+    chimeGain.connect(compressor);
+
+    chimeUntilMs = Date.now() + Math.round((attackSec + decaySec + 0.15) * 1000);
+
+    osc1.onended = () => {
+      try {
+        osc1.disconnect();
+        osc2.disconnect();
+        harmGain.disconnect();
+        chimeGain.disconnect();
+      } catch {
+        // 已断开
+      }
+      if (activeTracks.size === 0) {
+        scheduleSuspendIfIdle(120);
+      }
+    };
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(stopAt);
+    osc2.stop(stopAt);
+  } catch {
+    // 受限/Headless 环境静默降级
+  }
+}
+
+export function disposeAll(): void {
+  playbackEpoch++;
+  desiredVolumes.clear();
+  inflightLoads.clear();
+  chimeUntilMs = 0;
+  if (suspendTimer !== null) {
+    window.clearTimeout(suspendTimer);
+    suspendTimer = null;
+  }
+  for (const pending of stopTimers.values()) {
+    window.clearTimeout(pending.timer);
+    disposeTrackNode(pending.node);
   }
   stopTimers.clear();
   for (const node of activeTracks.values()) {
-    try {
-      node.source.stop();
-    } catch {
-      // 已停止
-    }
-    try {
-      node.source.disconnect();
-      node.gain.disconnect();
-    } catch {
-      // 已断开
-    }
+    disposeTrackNode(node);
   }
   activeTracks.clear();
   if (ctx) {

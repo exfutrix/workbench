@@ -825,6 +825,32 @@
       opacity 160ms var(--ease-smooth);
   }
 
+  :global(:root[data-theme='atmosphere']) .group-slider,
+  :global(:root[data-wallpaper='on']) .group-slider {
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-pill-blur);
+    -webkit-backdrop-filter: var(--glass-pill-blur);
+    border: var(--glass-border);
+    box-shadow: var(--glass-pill-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']) .group-bar {
+    padding: 4px 6px;
+    border-radius: var(--r-pill);
+    background: rgba(8, 14, 28, 0.22);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  :global(:root[data-wallpaper='on']) .group-pill:not(.active) {
+    color: var(--fg-on-wallpaper-sub);
+    text-shadow: var(--wallpaper-text-shadow);
+  }
+
+  :global(:root[data-wallpaper='on']) .group-pill:not(.active):hover {
+    color: var(--fg-on-wallpaper);
+  }
+
   .group-pill {
     position: relative;
     z-index: 1;
@@ -1041,6 +1067,11 @@
     white-space: nowrap;
   }
 
+  :global(:root[data-wallpaper='on']) .tile-label {
+    color: var(--fg-on-wallpaper);
+    text-shadow: var(--wallpaper-text-shadow);
+  }
+
   .tile-icon-dashed {
     background: transparent;
     border: 1.5px dashed var(--border-strong);
@@ -1057,6 +1088,16 @@
 
   .tile-add .tile-label {
     color: var(--fg-muted);
+  }
+
+  :global(:root[data-wallpaper='on']) .tile-add .tile-label {
+    color: var(--fg-on-wallpaper-sub);
+  }
+
+  :global(:root[data-wallpaper='on']) .tile-icon-dashed {
+    border-color: oklch(1 0 0 / 0.42);
+    color: var(--fg-on-wallpaper-sub);
+    background: oklch(1 0 0 / 0.10);
   }
 
   .tile-add:hover .tile-label {

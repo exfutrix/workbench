@@ -381,6 +381,7 @@
     }
 
     // Escape：优先关闭最顶层弹窗 / 面板 / 右键菜单 / 专注态
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       if (ctxState.open) {
         ctxState.open = false;
@@ -419,6 +420,13 @@
         return;
       }
       if (store.data.settings.focusMode) {
+        if (
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement.id === 'wb-daily-focus'
+        ) {
+          document.activeElement.blur();
+          return;
+        }
         store.toggleFocusMode(false);
         return;
       }
@@ -489,12 +497,59 @@
 
 <svelte:window onkeydown={handleGlobalKeydown} />
 
+<!-- 轻量内联 SVG 光学折射滤镜（渐进增强：仅用于有壁纸态的小面积 pill 元素） -->
+<svg
+  class="wb-svg-defs"
+  width="0"
+  height="0"
+  aria-hidden="true"
+  focusable="false"
+>
+  <defs>
+    <filter
+      id="wb-liquid-refract"
+      x="0%"
+      y="0%"
+      width="100%"
+      height="100%"
+      color-interpolation-filters="sRGB"
+    >
+      <feTurbulence
+        type="fractalNoise"
+        baseFrequency="0.012 0.018"
+        numOctaves="2"
+        seed="3"
+        result="noise"
+      />
+      <feGaussianBlur in="noise" stdDeviation="1.2" result="softNoise" />
+      <feDisplacementMap
+        in="SourceGraphic"
+        in2="softNoise"
+        scale="2.5"
+        xChannelSelector="R"
+        yChannelSelector="G"
+      />
+    </filter>
+  </defs>
+</svg>
+
 {#if store.data.settings.wallpaper.enabled && store.wallpaperUrl}
-  <div
-    class="wb-wallpaper-layer"
-    style:background-image={`url("${store.wallpaperUrl}")`}
-    aria-hidden="true"
-  ></div>
+  <div class="wb-wallpaper-stage" aria-hidden="true">
+    <img
+      class="wb-wallpaper-img"
+      src={store.wallpaperUrl}
+      alt=""
+      decoding="async"
+      style:--wp-blur={`${store.data.settings.wallpaper.blur}px`}
+      style:--wp-scale={store.data.settings.wallpaper.blur > 0
+        ? (1 + store.data.settings.wallpaper.blur * 0.006).toFixed(3)
+        : '1'}
+    />
+    <div
+      class="wb-wallpaper-scrim"
+      style:--wp-dim={(store.data.settings.wallpaper.dim / 100).toFixed(3)}
+    ></div>
+  </div>
 {/if}
 
 <!-- 独立视口右上角固定控制层：脱离一切带 transform 的容器，永不闪跳 -->
@@ -541,7 +596,7 @@
           out:fadeSoft={{ duration: 75 }}
         >
           {#if FocusLayerComp}
-            <FocusLayerComp />
+            <FocusLayerComp shortcutsDisabled={isOverlayOpen()} />
           {/if}
         </div>
       {:else}

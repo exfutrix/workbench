@@ -1,6 +1,6 @@
 (function () {
   var THEME_BG = {
-    atmosphere: '#f8fbff',
+    atmosphere: '#f5f8fc',
     paper: '#f5f2ea',
     dark: '#0e1014',
     apple: '#f4f5f7',
@@ -14,8 +14,8 @@
   var OKLCH_RE = /^oklch\(\s*(0\.\d+)\s+(0\.\d+)\s+(\d+(?:\.\d+)?)\s*\)$/;
   function resolveMetaColor(theme, view, wpOn) {
     if (wpOn) return '#14171f';
-    if (theme === 'atmosphere') return view === 'workspace' ? '#f3f0ff' : '#eef6ff';
-    return THEME_BG[theme] || '#eef6ff';
+    if (theme === 'atmosphere') return view === 'workspace' ? '#f3f6fb' : '#f2f6fb';
+    return THEME_BG[theme] || '#f2f6fb';
   }
   try {
     var root = document.documentElement;
@@ -57,6 +57,9 @@
       }
     }
 
+    var isNewtab = root.getAttribute('data-page') === 'newtab';
+    var applyWallpaper = isNewtab && wallpaperEnabled;
+
     root.setAttribute('data-theme', theme);
     root.setAttribute('data-icon-size', iconSize);
     root.setAttribute('data-icon-style', iconStyle);
@@ -66,12 +69,12 @@
     } else {
       root.removeAttribute('data-focus-mode');
     }
-    if (wallpaperEnabled) {
+    if (applyWallpaper) {
       root.setAttribute('data-wallpaper', 'on');
     } else {
       root.removeAttribute('data-wallpaper');
     }
-    if (wallpaperEnabled && wallpaperAccent) {
+    if (applyWallpaper && wallpaperAccent) {
       var m = wallpaperAccent.match(OKLCH_RE);
       if (m) {
         var l = Number(m[1]);
