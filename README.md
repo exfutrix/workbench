@@ -4,8 +4,8 @@
 
 **克制、通透、键盘流优先的双端个人新标签页与极速启动工作台**
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-2563eb?style=flat-square)](https://github.com/exfutrix/workbench/releases/tag/v1.1.0)
-[![MV3 Bundle](https://img.shields.io/badge/MV3_首屏-~99KB_gz-0ea5e9?style=flat-square)](#实测生产包体gzipped)
+[![Version](https://img.shields.io/badge/version-v2.0.0-2563eb?style=flat-square)](https://github.com/exfutrix/workbench/releases/tag/v2.0.0)
+[![MV3 Bundle](https://img.shields.io/badge/MV3_首屏-~98KB_gz-0ea5e9?style=flat-square)](#实测生产包体gzipped)
 [![Stack](https://img.shields.io/badge/Svelte_5_+_WXT-ff3e00?style=flat-square)](#技术栈与架构)
 [![License](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square)](./LICENSE)
 
@@ -25,10 +25,12 @@
 
 ## 核心特性
 
-- **极致性能**：11 个非首屏组件与重量级工具模块（设置抽屉、弹窗、工作台、专注态、Gist 同步、书签解析、壁纸预烘焙等）全部按需动态 `import()` 懒加载并空闲预取；Chrome MV3 `newtab` 首屏仅 **~99.3 KB gz**、静态 Web 版 **~92.9 KB gz**，首屏零外网阻塞请求。
-- **晴空幻光美学**：默认 `atmosphere` 晴空幻光主题，启动页冰川浅蓝径向光晕与工作台淡熏衣草紫氛围光平滑过渡；无边框纯白悬浮卡片告别灰框套娃；快起慢收物理阻尼微动效、动态 `<meta name="theme-color">` 浏览器外壳融色、一键「极简同色」图标模式，以及离屏 Canvas 预烘焙壁纸 + 自动安全吸色。另保留「宣纸书房」「深邃工作室」「极简冷白」3 套高对比度 OKLCH 主题。
-- **键盘流极客盲操**：启动页原地输入搜索胶囊，空态绝对纯净、敲字浮出极简联想卡片（工作台同步提供极简 Spotlight）；完整支持精确短码置顶、`pinyin-match` 中文拼音首字母/全拼、指数衰减 Frecency、实时四则运算、`g`/`gh`/`b`/`s` Bang 前缀与 `%s` 搜索模板、`>` 系统命令；支持 **`Alt + 1~9`** 盲开（按住 `Alt` 透视角落数字角标）、滚轮丝滑切分组、Layer 0 标签页标题番茄钟（`25 / 45` 分钟）与折叠式自定义 CSS 逃生舱。
-- **四端形态与本地优先**：一套源码同时覆盖 **New Tab**、**Popup（`Alt+Shift+S`）**、**Side Panel（`Alt+Shift+L`）**、**Omnibox（`w `）** 与零 `chrome.*` 依赖的**静态 Web 版**。数据默认本地存储，内置 IndexedDB 90 天每日自动滚动快照、20 步 `Ctrl+Z` 撤销栈、Chrome `bookmarks.html` 导入、Obsidian `advanced-uri` 导出，以及按需懒加载的 **GitHub Gist** 云同步（支持 `If-None-Match` ETag 省配额、三选一冲突对比与可选 `PBKDF2 + AES-GCM-256` 端到端加密）。
+- **极致性能**：所有非首屏视图与能力模块（设置抽屉、工作台、专注态、搜索下拉、`teleport` 瞬移、`liveData` 活数据、`ambientAudio` 混音引擎、Gist 同步等）全部按需动态 `import()` 懒加载；Chrome MV3 `newtab` 首屏仅 **~98.5 KB gz**、静态 Web 版 **~92.2 KB gz**，首屏零外网阻塞请求。
+- **苹果毛玻璃与杂志字阶（V2.0）**：`atmosphere` 晴空幻光与 `dark` 深邃工作室双态中心径向幻光；三栏等高 Bento 工作台采用 Apple Vibrancy 通透毛玻璃材质（`blur(24px) saturate(1.45)` + 顶边 1px 镜面内高光）与同心圆角收紧比例；杂志编辑风眉标与 `56px` 轻盈倒计时主锚点，配液态玻璃折射里程碑主卡。
+- **浏览器级标签页 / 书签瞬移（V2.0）**：默认零敏感权限；在 MV3 扩展按需授权可选权限（`tabs`、`bookmarks`）后，启动页搜索即可并行检索已打开标签页（直切聚焦不重复开窗）与去重书签，`dist-web` 静态版自动静默隐藏。
+- **工作台「活数据」（V2.0）**：为本地服务磁贴（`localhost` / `127.0.0.1` / 局域网 IP）异步探测存活状态并显示 `6px` 柔和呼吸绿点（支持手动刷新，`dist-web` 跳过混合内容探测）；可选配置零 Token **GitHub 14 天活跃微热力条**（本地缓存 30 分钟防限流，失败静默降级）。
+- **Layer 0 · 7 轨真实田野实录无缝混音台（V2.0）**：番茄钟下方提供极简毛玻璃音景胶囊与悬浮混音面板，内置源自 `remvze/moodist` 的 7 条 `-24 LUFS` 立体声 Opus 实录（河流 / 波浪 / 篝火 / 水滴 / 丛林 / 小雨 / 雨打树叶，按需懒加载、无缝循环、对数响度曲线、防削波压缩器与 `280ms` 平滑淡入淡出），暂停番茄钟或退出专注态自动静音。详见 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)。
+- **键盘流与四端本地优先**：原地搜索（精确短码、中文拼音、算式、Bang、`>` 命令）、`Alt + 1~9` 透视盲开、滚轮切组、随手草稿纸 Scratchpad；一套源码覆盖 **New Tab**、**Popup（`Alt+Shift+S`）**、**Side Panel（`Alt+Shift+L`）**、**Omnibox（`w `）** 与**静态 Web 版**。内置 90 天本地快照、20 步 `Ctrl+Z` 撤销、Chrome `bookmarks.html` 导入、Obsidian `advanced-uri` 导出与可选 `PBKDF2 + AES-GCM-256` 端到端加密 GitHub Gist 云同步。
 
 ---
 
@@ -36,7 +38,7 @@
 
 ### 方式一：加载 Chrome MV3 扩展（推荐）
 
-1. 前往 [Releases](https://github.com/exfutrix/workbench/releases) 下载 `workbench-v1.1.0-chrome-mv3.zip` 并解压，或在本地执行 `npm install && npm run build` 生成 `.output/chrome-mv3/`。
+1. 前往 [Releases](https://github.com/exfutrix/workbench/releases) 下载 `workbench-v2.0.0-chrome-mv3.zip` 并解压，或在本地执行 `npm install && npm run build` 生成 `.output/chrome-mv3/`。
 2. 打开 `chrome://extensions/`，开启右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选择解压后的目录（或 `.output/chrome-mv3/`）。
 
@@ -59,15 +61,17 @@
 
 | 产物 | 首屏 JS + CSS | 说明 |
 | :--- | :--- | :--- |
-| Chrome MV3 `newtab` | **99.33 KB gz**（281.26 KB raw） | 含 `theme-init.js`、公共 chunk 与样式（远低于 `120 KB` 目标线） |
-| Chrome MV3 `sidepanel` | **60.84 KB gz**（180.25 KB raw） | 复用公共 chunk 与 OKLCH 视觉令牌 |
-| 独立静态版 `dist-web` | **92.94 KB gz**（253.66 KB raw） | 零 `chrome.*` 依赖，已适配 `./` 子路径部署 |
-| 懒加载 `gist` 模块 | **3.52 KB gz**（MV3）/ **3.53 KB gz**（Web） | 独立 chunk，仅打开设置「完整」页或触发同步时加载 |
+| Chrome MV3 `newtab` | **98.48 KB gz**（274.85 KB raw） | 含 `theme-init.js`、公共 chunk 与样式（稳守 `≤ 100 KB gz`） |
+| Chrome MV3 `sidepanel` | **62.43 KB gz**（183.11 KB raw） | 复用公共 chunk 与 OKLCH 视觉令牌 |
+| 独立静态版 `dist-web` | **92.21 KB gz**（247.01 KB raw） | 零 `chrome.*` 依赖，已适配 `./` 子路径部署 |
+| 懒加载 `ambientAudio` | **1.42 KB gz** | 7 轨实录多轨混音引擎（仅开启环境音时加载） |
+| 懒加载 `teleport` | **1.07 KB gz** | 浏览器标签页与书签瞬移检索 |
+| 懒加载 `gist` | **3.57 KB gz**（MV3）/ **3.58 KB gz**（Web） | 独立 chunk，仅打开设置「完整」页或触发同步时加载 |
 
 ### Chrome MV3 权限透明清单
 
 - **主权限（`permissions`）**：`storage`、`activeTab`、`contextMenus`、`unlimitedStorage`、`favicon`、`sidePanel`
-- **按需可选权限（`optional_permissions`）**：`tabs`（默认不申请；仅在用户主动点击侧边栏「授权读取当前窗口标签页」后触发，用于标签整理与命令面板防重复切换）
+- **按需可选权限（`optional_permissions`）**：`tabs`、`bookmarks`（默认不申请；仅在用户主动点击授权后启用标签页/书签瞬移、侧边栏标签整理与防重复切换）
 
 ---
 
