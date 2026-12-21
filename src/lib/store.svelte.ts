@@ -73,6 +73,8 @@ class WorkbenchStore {
   private snapshotTimer: ReturnType<typeof setTimeout> | null = null;
   private persistChain: Promise<void> = Promise.resolve();
   private storageListenerBound = false;
+  private loadedWallpaperSig = '';
+  private wallpaperEpoch = 0;
 
   async init(options?: { loadWallpaper?: boolean }): Promise<void> {
     const loadWallpaper = options?.loadWallpaper !== false;
@@ -97,21 +99,28 @@ class WorkbenchStore {
     this.ready = true;
 
     if (loadWallpaper) {
-      await this.syncWallpaperObjectUrl(loaded.settings.wallpaper.enabled);
+      await this.syncWallpaperObjectUrl(
+        loaded.settings.wallpaper.enabled,
+        loaded.settings.wallpaper.updatedAt
+      );
     }
 
-    // 监听来自 Popup / 右键菜单的扩展存储变更，实时同步
+    // 监听来自 Popup / 右键菜单的外部存储变更，忽略本页自身回声写入
     if (!this.storageListenerBound && isExtensionStorageAvailable() && chrome.storage?.onChanged) {
       this.storageListenerBound = true;
       chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName !== 'local' || !changes[STATE_KEY]?.newValue) return;
         const incoming = hydrateState(changes[STATE_KEY].newValue);
-        if (incoming.updatedAt >= this.data.updatedAt) {
-          this.data = incoming;
-          syncAppearanceSnapshot(incoming.settings);
-          if (loadWallpaper) {
-            void this.syncWallpaperObjectUrl(incoming.settings.wallpaper.enabled);
-          }
+        if (incoming.updatedAt <= this.data.updatedAt) return;
+        const prevWp = this.data.settings.wallpaper;
+        const nextWp = incoming.settings.wallpaper;
+        const wpChanged =
+          prevWp.enabled !== nextWp.enabled ||
+          (prevWp.updatedAt ?? null) !== (nextWp.updatedAt ?? null);
+        this.data = incoming;
+        syncAppearanceSnapshot(incoming.settings);
+        if (loadWallpaper && wpChanged) {
+          void this.syncWallpaperObjectUrl(nextWp.enabled, nextWp.updatedAt);
         }
       });
     }
@@ -131,23 +140,83 @@ class WorkbenchStore {
     })();
   }
 
-  private async syncWallpaperObjectUrl(enabled: boolean): Promise<void> {
-    if (this.wallpaperUrl) {
-      URL.revokeObjectURL(this.wallpaperUrl);
-      this.wallpaperUrl = null;
+  private async preloadWallpaperImage(url: string): Promise<boolean> {
+    if (typeof Image === 'undefined') return true;
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    try {
+      if (typeof img.decode === 'function') {
+        await img.decode();
+        return true;
+      }
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('decode failed'));
+      });
+      return true;
+    } catch {
+      return false;
     }
-    if (!enabled) return;
+  }
+
+  private async syncWallpaperObjectUrl(
+    enabled: boolean,
+    updatedAt?: number | null,
+    force = false
+  ): Promise<void> {
+    const nextSig = `${enabled ? '1' : '0'}:${updatedAt ?? 0}`;
+    if (!force && nextSig === this.loadedWallpaperSig && (!enabled || this.wallpaperUrl)) {
+      return;
+    }
+
+    const epoch = ++this.wallpaperEpoch;
+    if (!enabled) {
+      this.loadedWallpaperSig = nextSig;
+      if (this.wallpaperUrl) {
+        const prev = this.wallpaperUrl;
+        this.wallpaperUrl = null;
+        URL.revokeObjectURL(prev);
+      }
+      return;
+    }
+
     try {
       const wpMod = await import('./wallpaper');
-      const url = await wpMod.loadWallpaperUrl();
-      if (url) {
-        this.wallpaperUrl = url;
+      const nextUrl = await wpMod.loadWallpaperUrl();
+      if (epoch !== this.wallpaperEpoch) {
+        if (nextUrl) URL.revokeObjectURL(nextUrl);
         return;
+      }
+      if (nextUrl) {
+        const decoded = await this.preloadWallpaperImage(nextUrl);
+        if (epoch !== this.wallpaperEpoch) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        if (decoded) {
+          const prev = this.wallpaperUrl;
+          this.wallpaperUrl = nextUrl;
+          this.loadedWallpaperSig = nextSig;
+          if (prev && prev !== nextUrl) {
+            URL.revokeObjectURL(prev);
+          }
+          return;
+        }
+        URL.revokeObjectURL(nextUrl);
       }
     } catch {
       // 忽略异常并降级回纯光影底
     }
-    // Blob 缺失时自动降级关闭 data-wallpaper，避免白字隐身
+
+    if (epoch !== this.wallpaperEpoch) return;
+    this.loadedWallpaperSig = '0:0';
+    if (this.wallpaperUrl) {
+      const prev = this.wallpaperUrl;
+      this.wallpaperUrl = null;
+      URL.revokeObjectURL(prev);
+    }
+    // Blob 缺失或解码失败时自动降级关闭 data-wallpaper，避免白字隐身
     if (this.data.settings.wallpaper.enabled) {
       this.data.settings.wallpaper.enabled = false;
       syncAppearanceSnapshot(this.data.settings);
@@ -205,7 +274,10 @@ class WorkbenchStore {
     this.undoCount = this.undoStack.length;
     this.data = prev;
     syncAppearanceSnapshot(this.data.settings);
-    void this.syncWallpaperObjectUrl(this.data.settings.wallpaper.enabled);
+    void this.syncWallpaperObjectUrl(
+      this.data.settings.wallpaper.enabled,
+      this.data.settings.wallpaper.updatedAt
+    );
     this.persist();
     this.showToast('已撤销上一步操作');
     return true;
@@ -901,17 +973,26 @@ class WorkbenchStore {
     const res = await wpMod.processAndBakeWallpaper(file, blur, dim);
     if (!res.ok) return res;
 
-    if (this.wallpaperUrl) URL.revokeObjectURL(this.wallpaperUrl);
     const loadedUrl = await wpMod.loadWallpaperUrl();
     if (!loadedUrl) {
-      this.wallpaperUrl = null;
       return { ok: false, error: '壁纸读取失败，请重试' };
     }
+    const decoded = await this.preloadWallpaperImage(loadedUrl);
+    if (!decoded) {
+      URL.revokeObjectURL(loadedUrl);
+      return { ok: false, error: '壁纸解码失败，请换一张图片重试' };
+    }
+    const now = Date.now();
+    const prevUrl = this.wallpaperUrl;
     this.wallpaperUrl = loadedUrl;
     this.data.settings.wallpaper.enabled = true;
     this.data.settings.wallpaper.accentColor = res.accentColor ?? null;
     this.data.settings.wallpaper.isLightImage = Boolean(res.isLightImage);
-    this.data.settings.wallpaper.updatedAt = Date.now();
+    this.data.settings.wallpaper.updatedAt = now;
+    this.loadedWallpaperSig = `1:${now}`;
+    if (prevUrl && prevUrl !== loadedUrl) {
+      URL.revokeObjectURL(prevUrl);
+    }
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
     void this.refreshStorageDiagnostics();
@@ -942,9 +1023,11 @@ class WorkbenchStore {
   }
 
   async removeWallpaper(): Promise<void> {
-    if (this.wallpaperUrl) {
-      URL.revokeObjectURL(this.wallpaperUrl);
-      this.wallpaperUrl = null;
+    const prevUrl = this.wallpaperUrl;
+    this.wallpaperUrl = null;
+    this.loadedWallpaperSig = '0:0';
+    if (prevUrl) {
+      URL.revokeObjectURL(prevUrl);
     }
     const wpMod = await import('./wallpaper');
     await wpMod.clearWallpaper();
@@ -1269,7 +1352,10 @@ class WorkbenchStore {
       this.pushUndo();
       this.data = next;
       syncAppearanceSnapshot(next.settings);
-      void this.syncWallpaperObjectUrl(next.settings.wallpaper.enabled);
+      void this.syncWallpaperObjectUrl(
+        next.settings.wallpaper.enabled,
+        next.settings.wallpaper.updatedAt
+      );
       this.persist();
       this.showToast('已成功导入备份数据');
       return { ok: true };
@@ -1287,7 +1373,10 @@ class WorkbenchStore {
     this.pushUndo();
     this.data = snap;
     syncAppearanceSnapshot(snap.settings);
-    void this.syncWallpaperObjectUrl(snap.settings.wallpaper.enabled);
+    void this.syncWallpaperObjectUrl(
+      snap.settings.wallpaper.enabled,
+      snap.settings.wallpaper.updatedAt
+    );
     this.persist(false);
     this.showToast(`已恢复 ${date} 快照`);
   }
@@ -1298,7 +1387,7 @@ class WorkbenchStore {
     fresh.settings.theme = this.data.settings.theme;
     this.data = fresh;
     syncAppearanceSnapshot(fresh.settings);
-    void this.syncWallpaperObjectUrl(false);
+    void this.syncWallpaperObjectUrl(false, null);
     this.persist();
     this.showToast('已恢复初始预置数据（Ctrl+Z 可撤销）');
   }

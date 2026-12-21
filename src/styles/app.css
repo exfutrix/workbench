@@ -242,6 +242,9 @@ textarea {
   overflow: hidden;
   pointer-events: none;
   background: var(--bg-wallpaper-fallback, #14171f);
+  isolation: isolate;
+  contain: strict;
+  transform: translateZ(0);
 }
 
 .wb-wallpaper-img {

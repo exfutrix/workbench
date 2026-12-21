@@ -562,16 +562,14 @@
     {#if store.data.settings.focusMode}
       <div
         class="top-nav-slot focus-indicator"
-        in:fadeSoft={{ duration: 160, delay: 70 }}
-        out:fadeSoft={{ duration: 75 }}
+        in:fadeSoft={{ duration: 140 }}
       >
         禅意专注态 · 按 Esc 或 Z 返回
       </div>
     {:else}
       <div
         class="top-nav-slot"
-        in:fadeSoft={{ duration: 160, delay: 70 }}
-        out:fadeSoft={{ duration: 75 }}
+        in:fadeSoft={{ duration: 140 }}
       >
         <ViewSwitcher />
       </div>
@@ -583,8 +581,7 @@
       {#if currentMode === 'workspace'}
         <div
           class="view-pane is-workspace-pane"
-          in:popSoft={{ duration: 180, delay: 70, y: 6, scale: 0.994 }}
-          out:fadeSoft={{ duration: 75 }}
+          in:popSoft={{ duration: 150, y: 6, scale: 0.994 }}
         >
           {#if WorkspaceBentoComp}
             <WorkspaceBentoComp onEditMilestone={() => (milestoneOpen = true)} />
@@ -593,8 +590,7 @@
       {:else if currentMode === 'focus'}
         <div
           class="view-pane is-focus-pane"
-          in:popSoft={{ duration: 220, delay: 70, y: 0, scale: 0.985 }}
-          out:fadeSoft={{ duration: 75 }}
+          in:popSoft={{ duration: 180, y: 0, scale: 0.988 }}
         >
           {#if FocusLayerComp}
             <FocusLayerComp shortcutsDisabled={isOverlayOpen()} />
@@ -603,8 +599,7 @@
       {:else}
         <div
           class="view-pane is-launcher-pane"
-          in:popSoft={{ duration: 180, delay: 70, y: 6, scale: 0.994 }}
-          out:fadeSoft={{ duration: 75 }}
+          in:popSoft={{ duration: 150, y: 6, scale: 0.994 }}
         >
           <HeroHeader
             bind:this={heroRef}
