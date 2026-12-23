@@ -66,6 +66,7 @@ export interface ShortcutItem {
   visitCount: number;
   lastVisitedAt: number | null;
   order: number;
+  pinnedToDock?: boolean;
 }
 
 export interface Milestone {
@@ -131,6 +132,8 @@ export interface AppSettings {
   customCss: string;
   githubUsername: string;
   ambientSound: AmbientSoundSettings;
+  showSearchByDefault?: boolean;
+  greetingName?: string;
 }
 
 export interface WorkbenchState {

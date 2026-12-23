@@ -416,6 +416,8 @@ export function smartMergeStates(
           sc.iconCacheKey !== undefined
             ? sc.iconNeedsDarkPlate
             : prev.iconNeedsDarkPlate,
+        pinnedToDock:
+          sc.pinnedToDock !== undefined ? sc.pinnedToDock : prev.pinnedToDock,
         visitTimestamps: mergedTs,
         visitCount: Math.max(prev.visitCount, sc.visitCount),
         lastVisitedAt:

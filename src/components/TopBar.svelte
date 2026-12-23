@@ -4,36 +4,227 @@
   import { store } from '$lib/store.svelte';
 
   interface Props {
+    mode?: 'launcher' | 'workspace' | 'focus';
+    launchpadOpen?: boolean;
+    showHomeButton?: boolean;
+    onGoHome?: () => void;
+    onToggleLaunchpad?: () => void;
+    onOpenWorkspace?: () => void;
+    onToggleFocus?: () => void;
     onOpenSettings: () => void;
   }
 
-  let { onOpenSettings }: Props = $props();
+  let {
+    mode = 'workspace',
+    launchpadOpen = false,
+    showHomeButton = false,
+    onGoHome,
+    onToggleLaunchpad,
+    onOpenWorkspace,
+    onToggleFocus,
+    onOpenSettings,
+  }: Props = $props();
 </script>
 
-<!-- 独立视口右上角固定层：脱离一切带 transform 的容器，零抖动零闪跳 -->
-<div class="topbar-actions" aria-label="快捷控制">
-  <button
-    type="button"
-    class="icon-btn"
-    title={store.data.settings.focusMode ? '退出专注态 (Z)' : '进入专注态 (Z)'}
-    aria-label={store.data.settings.focusMode ? '退出专注态' : '进入专注态'}
-    aria-pressed={store.data.settings.focusMode}
-    onclick={() => store.toggleFocusMode()}
-  >
-    <Focus size={16} strokeWidth={1.75} />
-  </button>
-  <button
-    type="button"
-    class="icon-btn"
-    title="偏好设置"
-    aria-label="打开偏好设置"
-    onclick={onOpenSettings}
-  >
-    <Settings2 size={16} strokeWidth={1.75} />
-  </button>
-</div>
+{#if mode === 'launcher'}
+  <!-- 启动页右下角半隐形纯线框控制组（无底托、融入壁纸，悬停显现） -->
+  <div class="corner-actions" aria-label="快捷控制">
+    <button
+      type="button"
+      class="corner-btn dock-launchpad-btn"
+      class:is-active={launchpadOpen}
+      title={launchpadOpen ? '收起全部应用 (Esc)' : '全部应用与分组 (G)'}
+      aria-label="全部应用与分组"
+      aria-expanded={launchpadOpen}
+      onclick={() => onToggleLaunchpad?.()}
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="4" y="4" width="6.5" height="6.5" rx="1.6" />
+        <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" />
+        <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" />
+        <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="corner-btn dock-workspace-btn"
+      title="工作台 (2)"
+      aria-label="进入工作台"
+      onclick={() => onOpenWorkspace?.()}
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="3.5" y="4" width="7" height="7.5" rx="1.6" />
+        <rect x="3.5" y="14.5" width="7" height="5.5" rx="1.6" />
+        <rect x="13.5" y="4" width="7" height="16" rx="1.6" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="corner-btn dock-focus-btn"
+      title="进入专注态 (Z)"
+      aria-label="进入专注态"
+      aria-pressed={store.data.settings.focusMode}
+      onclick={() => (onToggleFocus ? onToggleFocus() : store.toggleFocusMode())}
+    >
+      <Focus size={16} strokeWidth={1.65} />
+    </button>
+    <button
+      type="button"
+      class="corner-btn dock-settings-btn"
+      title="偏好设置"
+      aria-label="打开偏好设置"
+      onclick={onOpenSettings}
+    >
+      <Settings2 size={16} strokeWidth={1.65} />
+    </button>
+  </div>
+{:else}
+  <!-- 工作台与专注态：独立视口右上角固定层 -->
+  <div class="topbar-actions" aria-label="快捷控制">
+    {#if showHomeButton}
+      <button
+        type="button"
+        class="icon-btn"
+        title="返回桌面 (1)"
+        aria-label="返回启动页"
+        onclick={() => onGoHome?.()}
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.75"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 10.5 12 3l9 7.5" />
+          <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+        </svg>
+      </button>
+    {/if}
+    <button
+      type="button"
+      class="icon-btn"
+      title={store.data.settings.focusMode ? '退出专注态 (Z)' : '进入专注态 (Z)'}
+      aria-label={store.data.settings.focusMode ? '退出专注态' : '进入专注态'}
+      aria-pressed={store.data.settings.focusMode}
+      onclick={() => (onToggleFocus ? onToggleFocus() : store.toggleFocusMode())}
+    >
+      <Focus size={16} strokeWidth={1.75} />
+    </button>
+    <button
+      type="button"
+      class="icon-btn"
+      title="偏好设置"
+      aria-label="打开偏好设置"
+      onclick={onOpenSettings}
+    >
+      <Settings2 size={16} strokeWidth={1.75} />
+    </button>
+  </div>
+{/if}
 
 <style>
+  .corner-actions {
+    position: fixed;
+    right: 22px;
+    bottom: 20px;
+    z-index: 60;
+    width: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .corner-btn {
+    width: 34px;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    border: none;
+    background: transparent;
+    color: var(--fg-primary);
+    opacity: 0.48;
+    transition:
+      opacity 180ms var(--ease-smooth),
+      background-color 180ms var(--ease-smooth),
+      color 180ms var(--ease-smooth),
+      transform 140ms var(--ease-smooth);
+  }
+
+  :global(:root[data-theme='dark']) .corner-btn {
+    opacity: 0.54;
+  }
+
+  :global(:root[data-wallpaper='on']) .corner-btn {
+    color: var(--fg-on-wallpaper);
+    opacity: 0.56;
+    filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.32));
+  }
+
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .corner-btn {
+    filter: drop-shadow(0 1px 4px rgba(255, 255, 255, 0.36));
+  }
+
+  .corner-btn:hover,
+  .corner-btn:focus-visible,
+  .corner-btn.is-active {
+    opacity: 1;
+    background: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  :global(:root[data-wallpaper='on']) .corner-btn:hover,
+  :global(:root[data-wallpaper='on']) .corner-btn:focus-visible,
+  :global(:root[data-wallpaper='on']) .corner-btn.is-active {
+    opacity: 1;
+    color: var(--fg-on-wallpaper);
+    background: oklch(1 0 0 / 0.16);
+  }
+
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .corner-btn:hover,
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .corner-btn:focus-visible,
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .corner-btn.is-active {
+    background: oklch(0 0 0 / 0.08);
+  }
+
+  .corner-btn:active {
+    transform: scale(0.95);
+  }
+
+  @media (max-width: 820px) {
+    .corner-actions {
+      top: 14px;
+      right: 14px;
+      bottom: auto;
+    }
+  }
+
   .topbar-actions {
     position: fixed;
     top: 18px;

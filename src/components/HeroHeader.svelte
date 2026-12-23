@@ -1,6 +1,5 @@
 <script lang="ts">
   import Plus from 'lucide-svelte/icons/plus';
-  import Flag from 'lucide-svelte/icons/flag';
   import X from 'lucide-svelte/icons/x';
   import { popSoft } from '$lib/motion';
   import { ensurePinyinMatcher, isPinyinReady, searchPalette } from '$lib/search';
@@ -11,17 +10,17 @@
   import type SearchDropdownListType from './SearchDropdownList.svelte';
 
   interface Props {
-    onEditMilestone: () => void;
     onAddShortcut: () => void;
     onRunCommand: (commandId: string) => void;
   }
 
-  let { onEditMilestone, onAddShortcut, onRunCommand }: Props = $props();
+  let { onAddShortcut, onRunCommand }: Props = $props();
 
   let now = $state(new Date());
   let query = $state('');
   let activeIndex = $state(0);
   let dropdownOpen = $state(false);
+  let searchExpanded = $state(false);
   let teleportTabs = $state<PaletteItem[]>([]);
   let teleportBookmarks = $state<PaletteItem[]>([]);
   let teleportCanPrompt = $state(false);
@@ -174,6 +173,12 @@
 
   let hasQuery = $derived(query.trim().length > 0);
   let showDropdown = $derived(dropdownOpen && hasQuery);
+  let isSearchVisible = $derived(
+    Boolean(store.data.settings.showSearchByDefault) || searchExpanded || hasQuery
+  );
+  let isClockShifted = $derived(
+    isSearchVisible && !store.data.settings.showSearchByDefault
+  );
 
   let searchResult = $derived.by(() => {
     const _py = pinyinReady;
@@ -227,11 +232,30 @@
     showDropdown && activeItem ? `palette-opt-${activeItem.id}` : undefined
   );
 
+  function focusInputWhenReady(): void {
+    const applyFocus = () => {
+      if (!inputEl) return false;
+      inputEl.focus();
+      const len = inputEl.value.length;
+      inputEl.setSelectionRange(len, len);
+      return true;
+    };
+    queueMicrotask(() => {
+      if (!applyFocus()) {
+        requestAnimationFrame(() => {
+          applyFocus();
+        });
+      }
+    });
+  }
+
   export function focusSearch(initial?: string): void {
     ensureDropdown();
+    searchExpanded = true;
     if (initial !== undefined) {
       if (!initial.trim()) {
         resetSearch(false);
+        searchExpanded = true;
       } else {
         query = initial;
         activeIndex = 0;
@@ -243,16 +267,28 @@
       runTeleportSearch(query);
     }
     void refreshTeleportState();
-    queueMicrotask(() => {
-      inputEl?.focus();
-      const len = inputEl?.value.length ?? 0;
-      inputEl?.setSelectionRange(len, len);
-    });
+    focusInputWhenReady();
+  }
+
+  export function closeSearch(): void {
+    resetSearch(true);
+    searchExpanded = false;
+  }
+
+  export function isSearchOpen(): boolean {
+    return (
+      (searchExpanded || query.trim().length > 0) &&
+      !store.data.settings.showSearchByDefault
+    );
   }
 
   export function toggleSearchFocus(): void {
-    if (typeof document !== 'undefined' && document.activeElement === inputEl) {
-      resetSearch(true);
+    if (
+      typeof document !== 'undefined' &&
+      inputEl &&
+      document.activeElement === inputEl
+    ) {
+      closeSearch();
       return;
     }
     focusSearch();
@@ -278,7 +314,7 @@
     executePaletteItem(item, {
       useAlt,
       newTab,
-      onDone: () => resetSearch(true),
+      onDone: () => closeSearch(),
       onRunCommand,
     });
   }
@@ -288,7 +324,7 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      resetSearch(true);
+      closeSearch();
       return;
     }
 
@@ -328,8 +364,16 @@
   }
 
   function handleWindowPointerDown(e: PointerEvent): void {
-    if (dropdownOpen && wrapEl && e.target instanceof Node && !wrapEl.contains(e.target)) {
+    if (!(e.target instanceof Element)) return;
+    if (wrapEl && wrapEl.contains(e.target)) return;
+    if (dropdownOpen) {
       dropdownOpen = false;
+    }
+    if (searchExpanded && !store.data.settings.showSearchByDefault && !query.trim()) {
+      closeSearch();
+    } else if (searchExpanded && !store.data.settings.showSearchByDefault) {
+      // 点击空白处收起按需搜索栏
+      closeSearch();
     }
   }
 
@@ -355,133 +399,128 @@
     return '夜深了';
   });
 
-  let milestoneDays = $derived.by(() => {
-    const target = new Date(`${store.data.milestone.targetDate}T00:00:00`);
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    return Math.ceil((target.getTime() - today.getTime()) / 86_400_000);
-  });
-
-  let milestoneLabel = $derived.by(() => {
-    const { targetDate, title } = store.data.milestone;
-    if (Number.isNaN(milestoneDays)) return `${title} · ${targetDate}`;
-    if (milestoneDays > 0) return `距 ${targetDate} ${title} ${milestoneDays} 天`;
-    if (milestoneDays === 0) return `今日 ${title}`;
-    return `${title} 已过 ${Math.abs(milestoneDays)} 天`;
+  let greetingLine = $derived.by(() => {
+    const name = (store.data.settings.greetingName ?? '').trim();
+    return name ? `${greeting}，${name}` : greeting;
   });
 </script>
 
 <svelte:window onpointerdown={handleWindowPointerDown} />
 
-<section class="hero" aria-label="时间与全局搜索">
-  <div class="clock-display tabular" aria-label={`当前时间 ${timeText}`}>
-    <span class="clock-time">{timeText}</span>
-  </div>
-
-  <div class="hero-date-row">
-    <span class="meta-date">{dateText}</span>
-    <span class="meta-sep" aria-hidden="true">·</span>
-    <span class="meta-greeting">{greeting}</span>
-  </div>
-
-  <button
-    type="button"
-    class="milestone-pill tabular"
-    onclick={onEditMilestone}
-    title="点击编辑里程碑"
-  >
-    <Flag size={12} strokeWidth={1.75} />
-    <span>{milestoneLabel}</span>
-  </button>
-
-  <div class="search-capsule-wrap" bind:this={wrapEl}>
-    <div class="search-capsule">
-      <button
-        type="button"
-        class="search-add-btn"
-        onclick={onAddShortcut}
-        aria-label="添加快捷方式"
-        title="添加快捷方式"
-      >
-        <Plus size={18} strokeWidth={1.75} />
-      </button>
-
-      {#if hasQuery && searchResult.activeBadge}
-        <span class="active-badge">{searchResult.activeBadge}</span>
-      {/if}
-
-      <input
-        bind:this={inputEl}
-        class="hero-search-input"
-        type="text"
-        role="combobox"
-        aria-label="搜索快捷方式或执行命令"
-        aria-expanded={showDropdown}
-        aria-controls="palette-listbox"
-        aria-activedescendant={activeDescendantId}
-        aria-autocomplete="list"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder={isNarrow
-          ? '搜索短码、拼音或 > 命令...'
-          : '输入短码、中文拼音、算式，或按 > 执行命令...'}
-        bind:value={query}
-        onfocus={() => {
-          ensureDropdown();
-          void refreshTeleportState();
-          if (query.trim().length > 0) {
-            dropdownOpen = true;
-            void runTeleportSearch(query);
-          }
-        }}
-        oninput={() => {
-          ensureDropdown();
-          activeIndex = 0;
-          dropdownOpen = query.trim().length > 0;
-          void runTeleportSearch(query);
-        }}
-        onkeydown={handleInputKeydown}
-      />
-
-      {#if query.length > 0}
-        <button
-          type="button"
-          class="search-clear-btn"
-          aria-label="清空搜索"
-          title="清空"
-          onclick={() => {
-            resetSearch(false);
-            inputEl?.focus();
-          }}
-        >
-          <X size={15} strokeWidth={1.75} />
-        </button>
-      {:else}
-        <span class="search-keys" aria-hidden="true">
-          <kbd class="kbd kbd-light">/</kbd>
-          <kbd class="kbd kbd-light">Ctrl K</kbd>
-        </span>
-      {/if}
+<section
+  class="hero"
+  class:is-clock-shifted={isClockShifted}
+  aria-label="时间与全局搜索"
+>
+  <div class="hero-clock-block">
+    <div class="clock-display tabular" aria-label={`当前时间 ${timeText}`}>
+      <span class="clock-time">{timeText}</span>
     </div>
 
-    {#if showDropdown && DropdownComp}
-      <div
-        class="inline-dropdown-anchor"
-        in:popSoft={{ duration: 220, y: -4, scale: 0.97 }}
-        out:popSoft={{ duration: 160, y: -4, scale: 0.98 }}
-      >
-        <DropdownComp
-          items={flatItems}
-          {activeIndex}
-          showTeleportPrompt={teleportCanPrompt && !query.trim().startsWith('>')}
-          onEnableTeleport={() => void handleEnableTeleport()}
-          onHover={(i) => {
-            activeIndex = i;
-          }}
-          onSelect={(item, useAlt, newTab) => handleExecute(item, useAlt, newTab)}
-        />
-      </div>
-    {/if}
+    <div class="hero-date-row">
+      <span class="meta-date">{dateText}</span>
+    </div>
+
+    <h1 class="hero-greeting">{greetingLine}</h1>
   </div>
+
+  {#if isSearchVisible}
+    <div class="search-capsule-slot">
+      <div
+        class="search-capsule-wrap"
+        class:is-reveal-anim={!store.data.settings.showSearchByDefault}
+        bind:this={wrapEl}
+      >
+        <div class="search-capsule">
+          <button
+            type="button"
+            class="search-add-btn"
+            onclick={onAddShortcut}
+            aria-label="添加快捷方式"
+            title="添加快捷方式"
+          >
+            <Plus size={18} strokeWidth={1.75} />
+          </button>
+
+          {#if hasQuery && searchResult.activeBadge}
+            <span class="active-badge">{searchResult.activeBadge}</span>
+          {/if}
+
+          <input
+            bind:this={inputEl}
+            class="hero-search-input"
+            type="text"
+            role="combobox"
+            aria-label="搜索快捷方式或执行命令"
+            aria-expanded={showDropdown}
+            aria-controls="palette-listbox"
+            aria-activedescendant={activeDescendantId}
+            aria-autocomplete="list"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder={isNarrow
+              ? '搜索短码、拼音或 > 命令...'
+              : '输入短码、中文拼音、算式，或按 > 执行命令...'}
+            bind:value={query}
+            onfocus={() => {
+              ensureDropdown();
+              void refreshTeleportState();
+              if (query.trim().length > 0) {
+                dropdownOpen = true;
+                void runTeleportSearch(query);
+              }
+            }}
+            oninput={() => {
+              ensureDropdown();
+              activeIndex = 0;
+              dropdownOpen = query.trim().length > 0;
+              void runTeleportSearch(query);
+            }}
+            onkeydown={handleInputKeydown}
+          />
+
+          {#if query.length > 0}
+            <button
+              type="button"
+              class="search-clear-btn"
+              aria-label="清空搜索"
+              title="清空"
+              onclick={() => {
+                resetSearch(false);
+                inputEl?.focus();
+              }}
+            >
+              <X size={15} strokeWidth={1.75} />
+            </button>
+          {:else}
+            <span class="search-keys" aria-hidden="true">
+              <kbd class="kbd kbd-light">/</kbd>
+              <kbd class="kbd kbd-light">Ctrl K</kbd>
+            </span>
+          {/if}
+        </div>
+
+        {#if showDropdown && DropdownComp}
+          <div
+            class="inline-dropdown-anchor"
+            in:popSoft={{ duration: 220, y: -4, scale: 0.97 }}
+            out:popSoft={{ duration: 160, y: -4, scale: 0.98 }}
+          >
+            <DropdownComp
+              items={flatItems}
+              {activeIndex}
+              showTeleportPrompt={teleportCanPrompt && !query.trim().startsWith('>')}
+              onEnableTeleport={() => void handleEnableTeleport()}
+              onHover={(i) => {
+                activeIndex = i;
+              }}
+              onSelect={(item, useAlt, newTab) => handleExecute(item, useAlt, newTab)}
+            />
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -494,21 +533,33 @@
     text-align: center;
   }
 
+  .hero-clock-block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transform: translate3d(0, 0, 0);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .hero.is-clock-shifted .hero-clock-block {
+    transform: translate3d(0, -18px, 0);
+  }
+
   .clock-display {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 4px 0 12px;
+    padding: 0;
     color: var(--fg-primary);
     user-select: none;
   }
 
   .clock-time {
     font-family: var(--font-display);
-    font-size: clamp(3.75rem, 6.6vw, 5.1rem);
-    font-weight: 350;
-    line-height: 1.02;
-    letter-spacing: -0.04em;
+    font-size: clamp(4.8rem, 8.6vw, 6.8rem);
+    font-weight: 300;
+    line-height: 0.98;
+    letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
   }
 
@@ -516,57 +567,103 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    margin-top: 2px;
-    margin-bottom: 14px;
-    font-size: 0.875rem;
+    margin-top: 10px;
+    font-size: clamp(1.05rem, 1.45vw, 1.25rem);
+    font-weight: 400;
+    letter-spacing: 0.02em;
     color: var(--fg-secondary);
+    opacity: 0.9;
+    user-select: none;
   }
 
-  .meta-sep {
-    color: var(--fg-muted);
-    opacity: 0.7;
+  .hero-greeting {
+    margin: clamp(18px, 3vh, 28px) 0 0;
+    font-family: var(--font-display);
+    font-size: clamp(1.65rem, 2.8vw, 2.35rem);
+    font-weight: 400;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    color: var(--fg-primary);
+    user-select: none;
   }
 
-  .milestone-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 14px;
-    margin-bottom: 24px;
-    border-radius: var(--r-pill);
-    border: 1px solid var(--card-border);
-    background: var(--bg-surface);
-    color: var(--fg-secondary);
-    font-size: 0.78125rem;
-    font-weight: 500;
-    box-shadow: var(--shadow-pill);
-    transition: box-shadow var(--dur-mid) var(--ease-out),
-      color var(--dur-mid) var(--ease-out),
-      transform 120ms var(--ease-out);
+  .search-capsule-slot {
+    width: 100%;
+    max-width: 640px;
+    min-height: 58px;
+    margin-top: 22px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
   }
 
-  .milestone-pill:hover {
-    box-shadow: var(--shadow-pill-hover);
-    color: var(--accent);
+  /* 严禁对包裹 backdrop-filter 元素的父容器施加 opacity 动画：仅纯 GPU 位移与微缩放 */
+  .search-capsule-wrap.is-reveal-anim {
+    transform-origin: center top;
+    animation: search-reveal 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
-  .milestone-pill:active {
-    transform: scale(0.975);
+  @keyframes search-reveal {
+    from {
+      transform: translate3d(0, 10px, 0) scale(0.965);
+    }
+    to {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
   }
 
-  :global(:root[data-theme='atmosphere']) :is(.milestone-pill, .search-capsule),
-  :global(:root[data-wallpaper='on']) :is(.milestone-pill, .search-capsule) {
-    background: var(--glass-bg);
+  @media (prefers-reduced-motion: reduce) {
+    .hero-clock-block {
+      transition: none !important;
+    }
+
+    .search-capsule-wrap.is-reveal-anim {
+      animation: none !important;
+    }
+  }
+
+  /* Bonjourr 极轻悬浮搜索胶囊：默认态更通透克制，悬停/聚焦再提亮收敛 */
+  :global(:root[data-theme='atmosphere']) .search-capsule {
+    background: oklch(1 0 0 / 0.58);
     backdrop-filter: var(--glass-pill-blur);
     -webkit-backdrop-filter: var(--glass-pill-blur);
-    border: var(--glass-border);
-    box-shadow: var(--glass-shadow);
+    border: 1px solid oklch(1 0 0 / 0.62);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.68),
+      0 8px 28px -12px oklch(0.30 0.03 245 / 0.12),
+      0 2px 6px -2px oklch(0.30 0.025 245 / 0.05);
   }
 
-  :global(:root[data-theme='atmosphere']) :is(.milestone-pill:hover, .search-capsule:hover),
-  :global(:root[data-wallpaper='on']) :is(.milestone-pill:hover, .search-capsule:hover) {
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .search-capsule {
+    background: oklch(1 0 0 / 0.46);
+    backdrop-filter: var(--glass-pill-blur);
+    -webkit-backdrop-filter: var(--glass-pill-blur);
+    border: 1px solid oklch(1 0 0 / 0.42);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.58),
+      0 10px 30px -12px rgba(8, 14, 28, 0.22);
+  }
+
+  :global(:root[data-wallpaper='on'][data-wallpaper-tone='light']) .search-capsule {
+    background: oklch(1 0 0 / 0.58);
+    border-color: oklch(1 0 0 / 0.62);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.80),
+      0 8px 26px -12px rgba(15, 23, 42, 0.16);
+  }
+
+  :global(:root[data-theme='dark'][data-wallpaper='on']) .search-capsule {
+    background: oklch(0.20 0.018 258 / 0.52);
+    backdrop-filter: var(--glass-pill-blur);
+    -webkit-backdrop-filter: var(--glass-pill-blur);
+    border: 1px solid oklch(1 0 0 / 0.16);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.28),
+      0 12px 32px -12px rgba(0, 0, 0, 0.46);
+  }
+
+  :global(:root[data-theme='atmosphere']) .search-capsule:hover,
+  :global(:root[data-wallpaper='on']) .search-capsule:hover {
     background: var(--glass-bg-hover);
     border-color: var(--glass-border-hover);
     box-shadow: var(--glass-shadow-hover);
@@ -579,15 +676,17 @@
     box-shadow: var(--glass-shadow-hover), 0 0 0 3px var(--accent-soft);
   }
 
-  :global(:root[data-wallpaper='on']) .milestone-pill {
-    color: var(--fg-secondary);
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .search-capsule:hover,
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .search-capsule:focus-within {
+    background: oklch(1 0 0 / 0.72);
   }
 
-  :global(:root[data-wallpaper='on']) .milestone-pill:hover {
-    color: var(--fg-primary);
+  :global(:root[data-theme='dark'][data-wallpaper='on']) .search-capsule:hover,
+  :global(:root[data-theme='dark'][data-wallpaper='on']) .search-capsule:focus-within {
+    background: oklch(0.26 0.018 258 / 0.72);
   }
 
-  :global(:root[data-wallpaper='on']) :is(.clock-display, .hero-date-row, .meta-sep) {
+  :global(:root[data-wallpaper='on']) :is(.clock-display, .hero-date-row, .hero-greeting) {
     color: var(--fg-on-wallpaper);
     text-shadow: var(--wallpaper-text-shadow);
   }
@@ -731,12 +830,45 @@
   }
 
   @media (max-width: 540px) {
+    .clock-time {
+      font-size: clamp(3.6rem, 16vw, 4.8rem);
+    }
+
+    .hero-greeting {
+      font-size: clamp(1.35rem, 6vw, 1.75rem);
+      margin-top: 14px;
+    }
+
+    .search-capsule {
+      height: 50px;
+    }
+
     .search-keys {
       display: none;
     }
 
     .hero-search-input {
       font-size: 0.875rem;
+    }
+  }
+
+  @media (max-height: 760px) {
+    .clock-time {
+      font-size: clamp(3.8rem, 7.2vw, 5.2rem);
+    }
+
+    .hero-date-row {
+      margin-top: 6px;
+      font-size: 1rem;
+    }
+
+    .hero-greeting {
+      margin-top: 14px;
+      font-size: clamp(1.35rem, 2.3vw, 1.85rem);
+    }
+
+    .search-capsule-slot {
+      margin-top: 16px;
     }
   }
 </style>

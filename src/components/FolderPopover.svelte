@@ -40,6 +40,7 @@
 
   function handleItemContext(e: MouseEvent, item: ShortcutItem) {
     e.preventDefault();
+    const isPinned = store.isPinnedToDock(item.id);
     const actions: ContextMenuAction[] = [
       {
         id: 'open-new',
@@ -47,9 +48,16 @@
         onSelect: () => store.openUrl(item.url, { newTab: true, shortcutId: item.id }),
       },
       {
+        id: 'toggle-dock-pin',
+        label: isPinned ? '从桌面移除' : '固定到桌面',
+        dividerBefore: true,
+        onSelect: () => {
+          store.togglePinToDock(item.id);
+        },
+      },
+      {
         id: 'eject',
         label: '移出文件夹',
-        dividerBefore: true,
         onSelect: () => store.ejectFromFolder(item.id),
       },
       {

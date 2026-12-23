@@ -417,6 +417,8 @@ function hydrateState(raw: unknown): WorkbenchState {
               lastVisitedAt:
                 typeof s.lastVisitedAt === 'number' ? s.lastVisitedAt : null,
               order: typeof s.order === 'number' ? s.order : idx,
+              pinnedToDock:
+                typeof s.pinnedToDock === 'boolean' ? s.pinnedToDock : undefined,
             };
           })
       : defaults.shortcuts;
@@ -520,6 +522,11 @@ function hydrateState(raw: unknown): WorkbenchState {
       githubUsername:
         typeof settingsSrc.githubUsername === 'string'
           ? settingsSrc.githubUsername.trim().replace(/^@/, '').slice(0, 39)
+          : '',
+      showSearchByDefault: Boolean(settingsSrc.showSearchByDefault),
+      greetingName:
+        typeof settingsSrc.greetingName === 'string'
+          ? settingsSrc.greetingName.trim().slice(0, 24)
           : '',
       ambientSound: (() => {
         const raw = settingsSrc.ambientSound as

@@ -45,6 +45,8 @@ import type {
 } from './types';
 
 const MAX_UNDO_STEPS = 20;
+const DEFAULT_DOCK_COUNT = 8;
+const MAX_DOCK_PINS = 10;
 
 export interface ToastMessage {
   id: number;
@@ -298,6 +300,18 @@ class WorkbenchStore {
   setIconStyle(iconStyle: IconStyle): void {
     this.data.settings.iconStyle = iconStyle;
     syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setShowSearchByDefault(show: boolean): void {
+    this.data.settings.showSearchByDefault = show;
+    this.persist(false);
+  }
+
+  setGreetingName(name: string): void {
+    const clean = name.trim().slice(0, 24);
+    if ((this.data.settings.greetingName ?? '') === clean) return;
+    this.data.settings.greetingName = clean;
     this.persist(false);
   }
 
@@ -1116,6 +1130,57 @@ class WorkbenchStore {
       `已导入 ${added} 条书签（新建 ${groupsCreated} 个分组，跳过 ${skipped} 条重复）`
     );
     return { added, skipped, groupsCreated };
+  }
+
+  hasExplicitDockPins(): boolean {
+    return this.data.shortcuts.some((s) => s.pinnedToDock !== undefined);
+  }
+
+  getDockShortcuts(): ShortcutItem[] {
+    const sorted = [...this.data.shortcuts].sort((a, b) => a.order - b.order);
+    if (this.hasExplicitDockPins()) {
+      return sorted
+        .filter((s) => s.pinnedToDock === true)
+        .slice(0, MAX_DOCK_PINS);
+    }
+    return sorted.slice(0, DEFAULT_DOCK_COUNT);
+  }
+
+  isPinnedToDock(id: string): boolean {
+    return this.getDockShortcuts().some((s) => s.id === id);
+  }
+
+  togglePinToDock(id: string): boolean {
+    const target = this.data.shortcuts.find((s) => s.id === id);
+    if (!target) return false;
+
+    const currentlyPinned = this.isPinnedToDock(id);
+    if (!currentlyPinned && this.hasExplicitDockPins()) {
+      const pinnedCount = this.data.shortcuts.filter(
+        (s) => s.pinnedToDock === true
+      ).length;
+      if (pinnedCount >= MAX_DOCK_PINS) {
+        this.showToast(`桌面最多固定 ${MAX_DOCK_PINS} 个快捷方式`);
+        return false;
+      }
+    }
+
+    this.pushUndo();
+    if (!this.hasExplicitDockPins()) {
+      const defaultIds = new Set(this.getDockShortcuts().map((s) => s.id));
+      for (const s of this.data.shortcuts) {
+        s.pinnedToDock = defaultIds.has(s.id);
+      }
+    }
+
+    target.pinnedToDock = !currentlyPinned;
+    this.persist();
+    this.showToast(
+      target.pinnedToDock
+        ? `已将「${target.title}」固定到桌面`
+        : `已将「${target.title}」从桌面移除`
+    );
+    return true;
   }
 
   deleteShortcut(id: string): void {

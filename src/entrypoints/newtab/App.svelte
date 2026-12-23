@@ -12,9 +12,9 @@
     ThemeId,
   } from '$lib/types';
   import TopBar from '../../components/TopBar.svelte';
-  import ViewSwitcher from '../../components/ViewSwitcher.svelte';
   import HeroHeader from '../../components/HeroHeader.svelte';
-  import LauncherGrid from '../../components/LauncherGrid.svelte';
+  import DockBar from '../../components/DockBar.svelte';
+  import type LaunchpadOverlayType from '../../components/LaunchpadOverlay.svelte';
   import type FocusLayerType from '../../components/FocusLayer.svelte';
   import type WorkspaceBentoType from '../../components/WorkspaceBento.svelte';
   import type CommandPaletteType from '../../components/CommandPalette.svelte';
@@ -26,8 +26,10 @@
   import type SyncConflictModalType from '../../components/SyncConflictModal.svelte';
   import type ContextMenuType from '../../components/ContextMenu.svelte';
   import type SettingsDrawerType from '../../components/SettingsDrawer.svelte';
+  import type { SettingsTabId } from '../../components/SettingsDrawer.svelte';
 
-  // 首屏非必需重组件全部动态懒加载，确保 MV3 newtab 首屏稳压 <= 105 KB gz
+  // 首屏非必需重组件全部动态懒加载，确保 MV3 newtab 首屏稳压 <= 72 KB gz
+  let LaunchpadOverlayComp = $state<typeof LaunchpadOverlayType | null>(null);
   let FocusLayerComp = $state<typeof FocusLayerType | null>(null);
   let WorkspaceBentoComp = $state<typeof WorkspaceBentoType | null>(null);
   let CommandPaletteComp = $state<typeof CommandPaletteType | null>(null);
@@ -40,6 +42,13 @@
   let ContextMenuComp = $state<typeof ContextMenuType | null>(null);
   let SettingsDrawerComp = $state<typeof SettingsDrawerType | null>(null);
 
+  const ensureLaunchpad = () => {
+    if (!LaunchpadOverlayComp) {
+      void import('../../components/LaunchpadOverlay.svelte').then(
+        (m) => (LaunchpadOverlayComp = m.default)
+      );
+    }
+  };
   const ensureFocusLayer = () => {
     if (!FocusLayerComp) {
       void import('../../components/FocusLayer.svelte').then((m) => (FocusLayerComp = m.default));
@@ -114,9 +123,10 @@
 
   let paletteOpen = $state(false);
   let paletteInitialQuery = $state('');
+  let launchpadOpen = $state(false);
   let heroRef = $state<HeroHeader | null>(null);
   let settingsOpen = $state(false);
-  let settingsInitialTab = $state<'basic' | 'full'>('basic');
+  let settingsInitialTab = $state<SettingsTabId>('appearance');
   let milestoneOpen = $state(false);
 
   let shortcutModalOpen = $state(false);
@@ -181,6 +191,14 @@
   });
 
   $effect(() => {
+    if (launchpadOpen) ensureLaunchpad();
+  });
+  $effect(() => {
+    if (currentMode !== 'launcher' && launchpadOpen) {
+      launchpadOpen = false;
+    }
+  });
+  $effect(() => {
     if (store.data.settings.focusMode) ensureFocusLayer();
     else if (store.data.settings.activeView === 'workspace') ensureWorkspaceBento();
   });
@@ -215,8 +233,9 @@
   onMount(() => {
     void store.init();
 
-    // 空闲时静默预取工作台、专注态与设置抽屉，确保切页与打开设置零竞态
+    // 空闲时静默预取 Launchpad、工作台、专注态与设置抽屉，确保交互零竞态
     const prefetchViews = () => {
+      ensureLaunchpad();
       ensureWorkspaceBento();
       ensureFocusLayer();
       ensureSettingsDrawer();
@@ -263,7 +282,7 @@
 
       if (res.status === 'missing-token') {
         store.showToast(res.message);
-        settingsInitialTab = 'full';
+        settingsInitialTab = 'sync';
         settingsOpen = true;
         return;
       }
@@ -306,7 +325,7 @@
     paletteInitialQuery = '';
   }
 
-  function isOverlayOpen(): boolean {
+  function isModalOverlayOpen(): boolean {
     return (
       paletteOpen ||
       settingsOpen ||
@@ -318,6 +337,10 @@
       confirmState.open ||
       ctxState.open
     );
+  }
+
+  function isOverlayOpen(): boolean {
+    return launchpadOpen || isModalOverlayOpen();
   }
 
   function isEditableTarget(el: EventTarget | null): boolean {
@@ -351,7 +374,7 @@
       return;
     }
     if (commandId === 'cmd-settings') {
-      settingsInitialTab = 'basic';
+      settingsInitialTab = 'appearance';
       settingsOpen = true;
       return;
     }
@@ -390,8 +413,9 @@
       e.preventDefault();
       if (paletteOpen) {
         closePalette();
-      } else if (isLauncherVisible() && !isOverlayOpen()) {
+      } else if (isLauncherVisible() && !isModalOverlayOpen()) {
         ctxState.open = false;
+        launchpadOpen = false;
         heroRef?.toggleSearchFocus();
       } else if (!isOverlayOpen()) {
         openPalette('');
@@ -438,6 +462,14 @@
         settingsOpen = false;
         return;
       }
+      if (launchpadOpen) {
+        launchpadOpen = false;
+        return;
+      }
+      if (isLauncherVisible() && heroRef?.isSearchOpen()) {
+        heroRef.closeSearch();
+        return;
+      }
       if (store.data.settings.focusMode) {
         if (
           document.activeElement instanceof HTMLElement &&
@@ -463,6 +495,21 @@
     ) {
       e.preventDefault();
       store.undo();
+      return;
+    }
+
+    // G 在启动页一键切换 Launchpad 分组视图（开闭均生效，不与其他弹窗冲突）
+    if (
+      e.key.toLowerCase() === 'g' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      isLauncherVisible() &&
+      !isModalOverlayOpen()
+    ) {
+      e.preventDefault();
+      ensureLaunchpad();
+      launchpadOpen = !launchpadOpen;
       return;
     }
 
@@ -511,6 +558,16 @@
       e.preventDefault();
       heroRef?.focusSearch(e.key);
     }
+  }
+  function handleDesktopDoubleClick(e: MouseEvent) {
+    if (!isLauncherVisible() || isOverlayOpen()) return;
+    if (
+      e.target instanceof Element &&
+      e.target.closest('button, a, input, textarea, select, [role="button"], .search-capsule-wrap')
+    ) {
+      return;
+    }
+    heroRef?.focusSearch('');
   }
 </script>
 
@@ -571,28 +628,42 @@
   </div>
 {/if}
 
-<!-- 独立视口右上角固定控制层：脱离一切带 transform 的容器，永不闪跳 -->
+<!-- 独立视口固定控制层：启动页位于右下角半隐形纯线框，工作台与专注态位于右上角 -->
 <TopBar
+  mode={currentMode}
+  {launchpadOpen}
+  showHomeButton={currentMode === 'workspace'}
+  onGoHome={() => store.setActiveView('launcher', true)}
+  onToggleLaunchpad={() => {
+    ensureLaunchpad();
+    launchpadOpen = !launchpadOpen;
+  }}
+  onOpenWorkspace={() => {
+    launchpadOpen = false;
+    ensureWorkspaceBento();
+    store.setActiveView('workspace', true);
+  }}
+  onToggleFocus={() => {
+    launchpadOpen = false;
+    ensureFocusLayer();
+    store.toggleFocusMode();
+  }}
   onOpenSettings={() => {
     ctxState.open = false;
     ensureSettingsDrawer();
+    settingsInitialTab = 'appearance';
     settingsOpen = true;
   }}
 />
 
 <div class="wb-shell">
-  <!-- 全站唯一固定顶部居中切换器（独立毛玻璃轨道，切换时不销毁重建） -->
-  <header class="wb-top-nav">
-    {#if store.data.settings.focusMode}
+  {#if store.data.settings.focusMode}
+    <header class="wb-top-nav">
       <div class="top-nav-slot focus-indicator">
         禅意专注态 · 按 Esc 或 Z 返回
       </div>
-    {:else}
-      <div class="top-nav-slot">
-        <ViewSwitcher />
-      </div>
-    {/if}
-  </header>
+    </header>
+  {/if}
 
   <main class="wb-main">
     {#if currentMode === 'focus' && FocusLayerComp}
@@ -620,10 +691,10 @@
           data-motion={hasSwitchedView ? 'enter' : 'idle'}
           aria-label="启动页"
           aria-hidden={currentMode !== 'launcher'}
+          ondblclick={handleDesktopDoubleClick}
         >
           <HeroHeader
             bind:this={heroRef}
-            onEditMilestone={() => (milestoneOpen = true)}
             onAddShortcut={() => {
               editingShortcut = null;
               shortcutDefaultGroup =
@@ -634,62 +705,83 @@
             }}
             onRunCommand={handleRunCommand}
           />
-
-          <LauncherGrid
-            shortcutsDisabled={isOverlayOpen()}
-            onAddShortcut={(groupId) => {
-              editingShortcut = null;
-              shortcutDefaultGroup = groupId;
-              shortcutModalOpen = true;
-            }}
-            onEditShortcut={(item) => {
-              editingShortcut = item;
-              shortcutDefaultGroup = item.groupId;
-              shortcutModalOpen = true;
-            }}
-            onOpenFolder={(fld) => {
-              openFolderId = fld.id;
-            }}
-            onOpenContextMenu={(x, y, actions) => {
-              ctxState = { open: true, x, y, actions };
-            }}
-            onConfirmOpenGroup={(groupId, groupName, count) => {
-              confirmState = {
-                open: true,
-                title: '确认打开整组链接',
-                message: `分组「${groupName}」包含 ${count} 个链接（超过 8 条），确定一次性在新标签页中全部打开吗？`,
-                confirmLabel: `打开 ${count} 个`,
-                danger: false,
-                onConfirm: () => {
-                  confirmState.open = false;
-                  store.openGroupLinks(groupId);
-                },
-              };
-            }}
-            onRenameGroup={(grp) => {
-              groupModalMode = 'group';
-              editingGroup = grp;
-              editingFolder = null;
-              groupModalOpen = true;
-            }}
-            onCreateGroup={() => {
-              groupModalMode = 'group';
-              editingGroup = null;
-              editingFolder = null;
-              groupModalOpen = true;
-            }}
-            onRenameFolder={(fld) => {
-              groupModalMode = 'folder';
-              editingFolder = fld;
-              editingGroup = null;
-              groupModalOpen = true;
-            }}
-          />
         </section>
       </div>
     {/if}
   </main>
 </div>
+
+<!-- 底部无底托悬浮常用快捷图标列（脱离带 transform 的视图容器，固定视口底部） -->
+{#if currentMode === 'launcher'}
+  <DockBar
+    onEditShortcut={(item) => {
+      editingShortcut = item;
+      shortcutDefaultGroup = item.groupId;
+      shortcutModalOpen = true;
+    }}
+    onOpenContextMenu={(x, y, actions) => {
+      ctxState = { open: true, x, y, actions };
+    }}
+  />
+{/if}
+
+<!-- 按需唤出全屏轻磨砂 Launchpad 分组视图（动态懒加载，零首屏膨胀） -->
+{#if LaunchpadOverlayComp}
+  <LaunchpadOverlayComp
+    open={launchpadOpen && currentMode === 'launcher'}
+    shortcutsDisabled={isModalOverlayOpen()}
+    onClose={() => {
+      launchpadOpen = false;
+    }}
+    onAddShortcut={(groupId) => {
+      editingShortcut = null;
+      shortcutDefaultGroup = groupId;
+      shortcutModalOpen = true;
+    }}
+    onEditShortcut={(item) => {
+      editingShortcut = item;
+      shortcutDefaultGroup = item.groupId;
+      shortcutModalOpen = true;
+    }}
+    onOpenFolder={(fld) => {
+      openFolderId = fld.id;
+    }}
+    onOpenContextMenu={(x, y, actions) => {
+      ctxState = { open: true, x, y, actions };
+    }}
+    onConfirmOpenGroup={(groupId, groupName, count) => {
+      confirmState = {
+        open: true,
+        title: '确认打开整组链接',
+        message: `分组「${groupName}」包含 ${count} 个链接（超过 8 条），确定一次性在新标签页中全部打开吗？`,
+        confirmLabel: `打开 ${count} 个`,
+        danger: false,
+        onConfirm: () => {
+          confirmState.open = false;
+          store.openGroupLinks(groupId);
+        },
+      };
+    }}
+    onRenameGroup={(grp) => {
+      groupModalMode = 'group';
+      editingGroup = grp;
+      editingFolder = null;
+      groupModalOpen = true;
+    }}
+    onCreateGroup={() => {
+      groupModalMode = 'group';
+      editingGroup = null;
+      editingFolder = null;
+      groupModalOpen = true;
+    }}
+    onRenameFolder={(fld) => {
+      groupModalMode = 'folder';
+      editingFolder = fld;
+      editingGroup = null;
+      groupModalOpen = true;
+    }}
+  />
+{/if}
 
 <!-- Layer 3：Spotlight 浮层（按需懒加载） -->
 {#if CommandPaletteComp}
@@ -854,8 +946,17 @@
   }
 
   .is-launcher-pane {
-    justify-content: flex-start;
-    padding-top: clamp(28px, 6vh, 64px);
+    min-height: calc(100dvh - 56px);
+    justify-content: center;
+    padding-top: clamp(24px, 5.5vh, 64px);
+    padding-bottom: clamp(118px, 16vh, 176px);
+  }
+
+  @media (max-height: 760px) {
+    .is-launcher-pane {
+      padding-top: clamp(12px, 3vh, 24px);
+      padding-bottom: clamp(92px, 13vh, 118px);
+    }
   }
 
   .is-workspace-pane {

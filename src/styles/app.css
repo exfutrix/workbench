@@ -256,8 +256,13 @@ textarea {
   filter: blur(var(--wp-blur, 0px));
   transform: scale(var(--wp-scale, 1));
   transition:
-    filter 120ms linear,
-    transform 120ms linear;
+    filter 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-launchpad='on'] .wb-wallpaper-img {
+  filter: blur(max(26px, var(--wp-blur, 0px)));
+  transform: scale(1.08);
 }
 
 .wb-wallpaper-scrim {
@@ -270,6 +275,15 @@ textarea {
       rgba(8, 12, 22, calc(var(--wp-dim, 0.18) * 1.18)) 100%
     ),
     rgba(8, 12, 22, calc(var(--wp-dim, 0.18) * 0.45));
+  transition: background-color 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-launchpad='on'] .wb-wallpaper-scrim {
+  background-color: rgba(6, 10, 20, 0.28);
+}
+
+:root[data-launchpad='on'][data-wallpaper-tone='light'] .wb-wallpaper-scrim {
+  background-color: rgba(240, 244, 250, 0.16);
 }
 
 .wb-shell {
@@ -301,6 +315,12 @@ textarea {
   transform: translateX(-50%);
   z-index: 900;
   pointer-events: none;
+}
+
+/* 启动页改为 macOS 顶部通知横幅位置，彻底杜绝与底部 Dock 及悬停 Tooltip 撞车 */
+:root[data-view='launcher']:not([data-focus-mode='on']) .wb-toast-wrap {
+  top: 22px;
+  bottom: auto;
 }
 
 .wb-toast {
@@ -512,20 +532,24 @@ textarea {
 
 /* 极简同色图标模式（悬停单枚图标 220ms 柔和恢复原色） */
 :root[data-icon-style='monochrome'] .tile .brand-icon-wrap,
-:root[data-icon-style='monochrome'] .folder-tile .brand-icon-wrap {
+:root[data-icon-style='monochrome'] .folder-tile .brand-icon-wrap,
+:root[data-icon-style='monochrome'] .dock-item .brand-icon-wrap {
   filter: grayscale(1) contrast(1.06) opacity(0.88);
   transition: filter 220ms var(--ease-smooth);
 }
 
 :root[data-theme='dark'][data-icon-style='monochrome'] .tile .brand-icon-wrap,
-:root[data-theme='dark'][data-icon-style='monochrome'] .folder-tile .brand-icon-wrap {
+:root[data-theme='dark'][data-icon-style='monochrome'] .folder-tile .brand-icon-wrap,
+:root[data-theme='dark'][data-icon-style='monochrome'] .dock-item .brand-icon-wrap {
   filter: grayscale(1) brightness(1.08) contrast(1.08) opacity(0.88);
 }
 
 :root[data-icon-style='monochrome'] .tile:hover .brand-icon-wrap,
 :root[data-icon-style='monochrome'] .tile:focus-visible .brand-icon-wrap,
 :root[data-icon-style='monochrome'] .folder-tile:hover .brand-icon-wrap,
-:root[data-icon-style='monochrome'] .folder-tile:focus-visible .brand-icon-wrap {
+:root[data-icon-style='monochrome'] .folder-tile:focus-visible .brand-icon-wrap,
+:root[data-icon-style='monochrome'] .dock-item:hover .brand-icon-wrap,
+:root[data-icon-style='monochrome'] .dock-item:focus-visible .brand-icon-wrap {
   filter: grayscale(0) contrast(1) opacity(1);
 }
 

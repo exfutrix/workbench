@@ -1,5 +1,6 @@
 <script lang="ts">
   import Plus from 'lucide-svelte/icons/plus';
+  import { ensurePinyinMatcher, isPinyinReady, matchesPinyinOrText } from '$lib/search';
   import { store } from '$lib/store.svelte';
   import type { ContextMenuAction, Folder, Group, ShortcutItem } from '$lib/types';
   import AppBrandIcon from './AppBrandIcon.svelte';
@@ -19,6 +20,7 @@
 
   interface Props {
     shortcutsDisabled?: boolean;
+    filterQuery?: string;
     onAddShortcut: (groupId?: string) => void;
     onEditShortcut: (item: ShortcutItem) => void;
     onOpenFolder: (folder: Folder) => void;
@@ -31,6 +33,7 @@
 
   let {
     shortcutsDisabled = false,
+    filterQuery = '',
     onAddShortcut,
     onEditShortcut,
     onOpenFolder,
@@ -242,9 +245,64 @@
     return [...scList, ...fldList].sort((a, b) => a.order - b.order);
   }
 
-  let visibleEntries = $derived.by<TopEntry[]>(() =>
-    getEntriesForGroup(store.data.settings.activeGroupId)
-  );
+  let pinyinReady = $state(isPinyinReady());
+  let normalizedFilter = $derived(filterQuery.trim().toLowerCase());
+  let isFiltering = $derived(normalizedFilter.length > 0);
+
+  $effect(() => {
+    if (!isFiltering || pinyinReady) return;
+    void ensurePinyinMatcher().then((ok) => {
+      if (ok) pinyinReady = true;
+    });
+  });
+
+  function shortcutMatchesQuery(s: ShortcutItem, q: string): boolean {
+    if (matchesPinyinOrText(s.title, q)) return true;
+    if (s.alias && s.alias.toLowerCase().includes(q)) return true;
+    if (s.url && s.url.toLowerCase().includes(q)) return true;
+    if (Array.isArray(s.keywords)) {
+      for (const kw of s.keywords) {
+        if (matchesPinyinOrText(kw, q)) return true;
+      }
+    }
+    return false;
+  }
+
+  let visibleEntries = $derived.by<TopEntry[]>(() => {
+    const _py = pinyinReady;
+    void _py;
+    if (!isFiltering) {
+      return getEntriesForGroup(store.data.settings.activeGroupId);
+    }
+    const allEntries = getEntriesForGroup('all');
+    const matched: TopEntry[] = [];
+    for (const entry of allEntries) {
+      if (entry.kind === 'shortcut') {
+        if (shortcutMatchesQuery(entry.data, normalizedFilter)) {
+          matched.push(entry);
+        }
+      } else {
+        if (
+          matchesPinyinOrText(entry.data.name, normalizedFilter) ||
+          entry.items.some((child) => shortcutMatchesQuery(child, normalizedFilter))
+        ) {
+          matched.push(entry);
+        }
+      }
+    }
+    return matched;
+  });
+
+  export function openFirstVisible(): boolean {
+    const first = visibleEntries[0];
+    if (!first) return false;
+    if (first.kind === 'folder') {
+      onOpenFolder(first.data);
+    } else {
+      store.openUrl(first.data.url, { newTab: false, shortcutId: first.data.id });
+    }
+    return true;
+  }
 
   function clearDwell() {
     if (dwellTimer) {
@@ -560,11 +618,19 @@
       });
     }
 
+    const isPinned = store.isPinnedToDock(item.id);
     actions.push(
+      {
+        id: 'toggle-dock-pin',
+        label: isPinned ? '从桌面移除' : '固定到桌面',
+        dividerBefore: true,
+        onSelect: () => {
+          store.togglePinToDock(item.id);
+        },
+      },
       {
         id: 'refresh-icon',
         label: '刷新高清图标',
-        dividerBefore: true,
         onSelect: () => void store.refreshShortcutIcon(item.id, false),
       },
       {
@@ -743,7 +809,8 @@
 >
   <span class="sr-only" aria-live="polite">{kbAnnouncement}</span>
 
-  <div class="group-bar" role="tablist" aria-label="分组筛选" bind:this={groupBarEl}>
+  {#if !isFiltering}
+    <div class="group-bar" role="tablist" aria-label="分组筛选" bind:this={groupBarEl}>
     <span
       class="group-slider"
       class:animated={sliderStyle.animated}
@@ -805,8 +872,16 @@
       <span class="group-pill-mirror group-add-spacer"></span>
     </div>
   </div>
+  {:else}
+    <p class="filter-meta" role="status">
+      找到 {visibleEntries.length} 个匹配「{filterQuery.trim()}」的应用
+    </p>
+  {/if}
 
   <div class="tile-grid-stage">
+    {#if isFiltering && visibleEntries.length === 0}
+      <p class="filter-empty">未找到匹配「{filterQuery.trim()}」的应用，换个关键词或按 Enter 添加</p>
+    {:else}
     {#key store.data.settings.activeGroupId}
       <div
         class="tile-grid"
@@ -922,6 +997,7 @@
         </button>
       </div>
     {/key}
+    {/if}
   </div>
 
   {#if kbPickKey !== null}
@@ -1099,6 +1175,37 @@
     opacity: 1;
     background: var(--bg-subtle);
     color: var(--fg-primary);
+  }
+
+  .filter-meta {
+    margin: 0 0 24px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 14px;
+    border-radius: var(--r-pill);
+    background: var(--bg-subtle);
+    color: var(--fg-secondary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  :global(:root[data-wallpaper='on']) .filter-meta {
+    color: var(--fg-on-wallpaper);
+    background: oklch(1 0 0 / 0.14);
+    text-shadow: var(--wallpaper-text-shadow);
+  }
+
+  .filter-empty {
+    margin: 64px auto;
+    text-align: center;
+    font-size: 0.875rem;
+    color: var(--fg-muted);
+  }
+
+  :global(:root[data-wallpaper='on']) .filter-empty {
+    color: var(--fg-on-wallpaper-sub);
+    text-shadow: var(--wallpaper-text-shadow);
   }
 
   /* 原地微景深切换：固定最小两行高度钉死顶部锚点，零横滑裁切空气墙 */

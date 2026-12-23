@@ -509,6 +509,8 @@ export function createDefaultState(): WorkbenchState {
         muted: false,
         tracks: createDefaultAmbientTracks(),
       },
+      showSearchByDefault: false,
+      greetingName: '',
     },
     updatedAt: now,
   };

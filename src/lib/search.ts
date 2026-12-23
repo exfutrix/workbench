@@ -137,6 +137,13 @@ function safePinyinMatch(text: string, query: string): boolean {
   }
 }
 
+export function matchesPinyinOrText(text: string, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q || !text) return false;
+  if (text.toLowerCase().includes(q)) return true;
+  return safePinyinMatch(text, q);
+}
+
 function fuzzySubsequence(haystack: string, needle: string): number {
   const h = haystack.toLowerCase();
   const n = needle.toLowerCase();

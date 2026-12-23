@@ -166,6 +166,24 @@ function attachErrorCollectors(page) {
   };
 }
 
+async function openLaunchpad(page) {
+  const isOpen = (await page.locator('.launchpad-overlay .tile-grid').count()) > 0;
+  if (!isOpen) {
+    await page.click('.dock-launchpad-btn');
+    await page.waitForSelector('.launchpad-overlay .tile-grid');
+    await page.waitForTimeout(260);
+  }
+}
+
+async function closeLaunchpad(page) {
+  const isOpen = (await page.locator('.launchpad-overlay').count()) > 0;
+  if (isOpen) {
+    await page.click('.launchpad-close-btn');
+    await page.locator('.launchpad-overlay').waitFor({ state: 'detached' });
+    await page.waitForTimeout(160);
+  }
+}
+
 async function assertStateHealth(page, scope, collector, opts = {}) {
   await page.waitForTimeout(120);
   collector.drain(scope);
@@ -195,6 +213,7 @@ async function assertStateHealth(page, scope, collector, opts = {}) {
     const containerSelectors = [
       '.modal-card',
       '.drawer',
+      '.settings-window',
       '.card',
       '.more-panel',
       '.popup-shell',
@@ -203,6 +222,8 @@ async function assertStateHealth(page, scope, collector, opts = {}) {
       '.spotlight-capsule',
       '.search-dropdown',
       '.ctx-menu',
+      '.dock-bar',
+      '.corner-actions',
     ];
     for (const sel of containerSelectors) {
       for (const container of document.querySelectorAll(sel)) {
@@ -212,6 +233,13 @@ async function assertStateHealth(page, scope, collector, opts = {}) {
           if (cRect.right > vw + 1 || cRect.bottom > vh + 1 || cRect.left < -1 || cRect.top < -1) {
             problems.push(
               `右键菜单越出视口: (${Math.round(cRect.left)},${Math.round(cRect.top)})-(${Math.round(cRect.right)},${Math.round(cRect.bottom)}) in ${vw}x${vh}`
+            );
+          }
+        }
+        if (sel === '.dock-bar' || sel === '.corner-actions') {
+          if (cRect.left < -1 || cRect.right > vw + 1 || cRect.bottom > vh + 1 || cRect.top < -1) {
+            problems.push(
+              `${sel} 越出视口: (${Math.round(cRect.left)},${Math.round(cRect.top)})-(${Math.round(cRect.right)},${Math.round(cRect.bottom)}) in ${vw}x${vh}`
             );
           }
         }
@@ -340,7 +368,75 @@ async function runDesktopFullMatrix(browser) {
   const collector = attachErrorCollectors(page);
 
   await page.goto(WEB_URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
+
+  // Bonjourr 纯净极简首屏断言：三段式主视觉 + 无底托 8 个常用图标 + 右下角 4 枚纯线框按钮，无搜索提示/网格/顶栏
+  const bonjourrMeta = await page.evaluate(() => ({
+    dockVisible: Boolean(document.querySelector('.dock-bar')),
+    dockShortcutCount: document.querySelectorAll('.dock-shortcut').length,
+    cornerVisible: Boolean(document.querySelector('.corner-actions')),
+    hasLaunchpadBtn: Boolean(document.querySelector('.corner-actions .dock-launchpad-btn')),
+    hasWorkspaceBtn: Boolean(document.querySelector('.corner-actions .dock-workspace-btn')),
+    hasFocusBtn: Boolean(document.querySelector('.corner-actions .dock-focus-btn')),
+    hasSettingsBtn: Boolean(document.querySelector('.corner-actions .dock-settings-btn')),
+    hasClockTime: Boolean(document.querySelector('.clock-time')),
+    hasDateRow: Boolean(document.querySelector('.hero-date-row')),
+    hasGreeting: Boolean(document.querySelector('.hero-greeting')?.textContent?.trim()),
+    cueCount: document.querySelectorAll('.search-cue-btn').length,
+    viewSwitcherCount: document.querySelectorAll('.view-switcher').length,
+    searchInputCount: document.querySelectorAll('.hero-search-input').length,
+    tileGridCount: document.querySelectorAll('.tile-grid').length,
+  }));
+  if (
+    !bonjourrMeta.dockVisible ||
+    bonjourrMeta.dockShortcutCount !== 8 ||
+    !bonjourrMeta.cornerVisible ||
+    !bonjourrMeta.hasLaunchpadBtn ||
+    !bonjourrMeta.hasWorkspaceBtn ||
+    !bonjourrMeta.hasFocusBtn ||
+    !bonjourrMeta.hasSettingsBtn ||
+    !bonjourrMeta.hasClockTime ||
+    !bonjourrMeta.hasDateRow ||
+    !bonjourrMeta.hasGreeting ||
+    bonjourrMeta.cueCount !== 0 ||
+    bonjourrMeta.viewSwitcherCount !== 0 ||
+    bonjourrMeta.searchInputCount !== 0 ||
+    bonjourrMeta.tileGridCount !== 0
+  ) {
+    recordIssue('1440/bonjourr-clean-desktop', JSON.stringify(bonjourrMeta));
+  } else {
+    recordPass('1440/bonjourr-clean-desktop');
+  }
+
+  // 无底托悬浮快捷图标列 & 与右下角控制组零重叠校验
+  const framelessMeta = await page.evaluate(() => {
+    const bar = document.querySelector('.dock-bar');
+    const corner = document.querySelector('.corner-actions');
+    if (!bar || !corner) return { ok: false, reason: 'missing bar or corner' };
+    const cs = getComputedStyle(bar);
+    const br = bar.getBoundingClientRect();
+    const cr = corner.getBoundingClientRect();
+    const overlaps = !(
+      br.right <= cr.left ||
+      cr.right <= br.left ||
+      br.bottom <= cr.top ||
+      cr.bottom <= br.top
+    );
+    const bgTransparent =
+      cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent';
+    const noBlur = cs.backdropFilter === 'none' || !cs.backdropFilter;
+    return {
+      ok: bgTransparent && noBlur && !overlaps,
+      bg: cs.backgroundColor,
+      backdropFilter: cs.backdropFilter,
+      overlaps,
+    };
+  });
+  if (!framelessMeta.ok) {
+    recordIssue('1440/bonjourr-frameless-shortcuts', JSON.stringify(framelessMeta));
+  } else {
+    recordPass('1440/bonjourr-frameless-shortcuts');
+  }
 
   // 时钟回归纯粹展示：无按钮、无提示语、点击不进入专注态
   const clockMeta = await page.evaluate(() => ({
@@ -368,12 +464,12 @@ async function runDesktopFullMatrix(browser) {
     recordPass('1440/focus-btn-title');
   }
 
-  // 默认旗舰主题 atmosphere 与新 Hero 布局断言
+  // 默认旗舰主题 atmosphere 与纯净首屏布局断言
   const layoutMeta = await page.evaluate(() => ({
     theme: document.documentElement.getAttribute('data-theme'),
     view: document.documentElement.getAttribute('data-view'),
     brandCount: document.querySelectorAll('.topbar-brand').length,
-    capsuleHeight: document.querySelector('.search-capsule')?.getBoundingClientRect().height || 0,
+    hasCue: Boolean(document.querySelector('.search-cue-btn')),
   }));
   if (layoutMeta.theme !== 'atmosphere') {
     recordIssue('1440/default-theme', `默认主题应为 atmosphere，实际=${layoutMeta.theme}`);
@@ -390,10 +486,10 @@ async function runDesktopFullMatrix(browser) {
   } else {
     recordPass('1440/topbar-brand-removed');
   }
-  if (layoutMeta.capsuleHeight < 56 || layoutMeta.capsuleHeight > 60) {
-    recordIssue('1440/search-capsule-height', `搜索胶囊高度应为 ~58px，实际=${layoutMeta.capsuleHeight.toFixed(1)}px`);
+  if (layoutMeta.hasCue) {
+    recordIssue('1440/no-search-cue', '默认留白态不应再显示 .search-cue-btn 提示按钮');
   } else {
-    recordPass('1440/search-capsule-58px');
+    recordPass('1440/no-search-cue');
   }
 
   await assertStateHealth(page, '1440/layer1-atmosphere', collector, {
@@ -401,22 +497,9 @@ async function runDesktopFullMatrix(browser) {
   });
   await maybeShot(page, '01-desktop-1440-atmosphere-layer1.png');
 
-  // ViewSwitcher 纯文字极简校验（零图标、零 1/2 角标）
-  const switcherMeta = await page.evaluate(() => ({
-    svgCount: document.querySelectorAll('.view-switcher svg').length,
-    keyCount: document.querySelectorAll('.view-switcher .tab-key').length,
-  }));
-  if (switcherMeta.svgCount !== 0 || switcherMeta.keyCount !== 0) {
-    recordIssue(
-      '1440/view-switcher-pure-text',
-      `ViewSwitcher 不应含图标或角标，实际 svg=${switcherMeta.svgCount}, key=${switcherMeta.keyCount}`
-    );
-  } else {
-    recordPass('1440/view-switcher-pure-text');
-  }
-
-  // PeakTome 与 SupportOps-Agent 专属内置 SVG 锁定校验（严禁渲染 <img> GitHub 小黑猫）
+  // PeakTome 与 SupportOps-Agent 专属内置 SVG 锁定校验（按需展开 Launchpad 校验）
   const checkExclusiveIcons = async (scope) => {
+    await openLaunchpad(page);
     const iconCheck = await page.evaluate(() => {
       const results = [];
       for (const name of ['PeakTome', 'SupportOps-Agent']) {
@@ -440,17 +523,100 @@ async function runDesktopFullMatrix(browser) {
     } else {
       recordPass(scope);
     }
+    await closeLaunchpad(page);
   };
   await checkExclusiveIcons('1440/exclusive-icons-initial');
 
-  // Layer 1 原地搜索完整链路：点击无弹窗 -> 空态无下拉 -> 输入 bz/pt/128*64/> -> Esc 收起
-  await page.click('.hero-search-input');
-  await page.waitForTimeout(80);
-  const focusCheck = await page.evaluate(() => ({
+  // Dock 钉选 / 取消钉选闭环（首次取消自动固化其余 7 项，再从 Launchpad 固定回来）
+  const firstDockLabel = await page.locator('.dock-shortcut').first().getAttribute('aria-label');
+  await page.locator('.dock-shortcut').first().click({ button: 'right' });
+  await page.waitForSelector('.ctx-menu');
+  await page.locator('.ctx-menu button', { hasText: '从桌面移除' }).click();
+  await page.waitForTimeout(160);
+  const countAfterUnpin = await page.locator('.dock-shortcut').count();
+  await openLaunchpad(page);
+  const unpinnedTile = page.locator('.tile-grid .tile:not(.tile-add)', { hasText: firstDockLabel || 'ChatGPT' }).first();
+  await unpinnedTile.click({ button: 'right' });
+  await page.waitForSelector('.ctx-menu');
+  await page.locator('.ctx-menu button', { hasText: '固定到桌面' }).click();
+  await page.waitForTimeout(160);
+  const countAfterRepin = await page.locator('.dock-shortcut').count();
+  await closeLaunchpad(page);
+  if (countAfterUnpin !== 7 || countAfterRepin !== 8) {
+    recordIssue('1440/dock-pin-unpin', `afterUnpin=${countAfterUnpin} afterRepin=${countAfterRepin}`);
+  } else {
+    recordPass('1440/dock-pin-unpin');
+  }
+
+  // Launchpad 唤出/关闭闭环（按钮 / Esc / G 键）+ 设置按钮零遮挡校验
+  await page.click('.dock-launchpad-btn');
+  await page.waitForSelector('.launchpad-overlay .tile-grid');
+  await page.waitForTimeout(260);
+  await assertStateHealth(page, '1440/launchpad-open', collector, {
+    checkTileLabelNoClip: true,
+  });
+  await maybeShot(page, '01e-desktop-1440-launchpad.png');
+  const lpDataAttr = await page.evaluate(() => document.documentElement.getAttribute('data-launchpad'));
+  const lpSettingsHit = await page.evaluate(() => {
+    const btn = document.querySelector('.dock-settings-btn');
+    if (!btn) return false;
+    const r = btn.getBoundingClientRect();
+    const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return Boolean(topEl && (topEl === btn || btn.contains(topEl)));
+  });
+  if (!lpSettingsHit || lpDataAttr !== 'on') {
+    recordIssue('1440/launchpad-settings-hit', `hit=${lpSettingsHit} data-launchpad=${lpDataAttr}`);
+  } else {
+    recordPass('1440/launchpad-settings-hit');
+  }
+  // Launchpad 顶部实时应用搜索（拼音 bz -> 哔哩哔哩 -> Esc 清空保留面板 -> 再 Esc 关闭）
+  const lpTotalBefore = await page.locator('.launchpad-overlay .tile:not(.tile-add)').count();
+  await page.fill('.launchpad-search-input', 'bz');
+  await page.waitForTimeout(180);
+  const lpFilteredCount = await page.locator('.launchpad-overlay .tile:not(.tile-add)').count();
+  const lpHasBili = (await page.locator('.launchpad-overlay .tile', { hasText: '哔哩哔哩' }).count()) > 0;
+  await page.locator('.launchpad-search-input').press('Escape');
+  await page.waitForTimeout(120);
+  const lpClearedVal = await page.locator('.launchpad-search-input').inputValue();
+  const lpStillOpen = (await page.locator('.launchpad-overlay').count()) > 0;
+  if (!lpHasBili || lpFilteredCount >= lpTotalBefore || lpClearedVal !== '' || !lpStillOpen) {
+    recordIssue('1440/launchpad-app-search', JSON.stringify({ lpTotalBefore, lpFilteredCount, lpHasBili, lpClearedVal, lpStillOpen }));
+  } else {
+    recordPass('1440/launchpad-app-search');
+  }
+  await page.keyboard.press('Escape');
+  await page.locator('.launchpad-overlay').waitFor({ state: 'detached' });
+  await page.keyboard.press('g');
+  await page.waitForSelector('.launchpad-overlay .tile-grid');
+  await page.waitForTimeout(160);
+  await page.click('.dock-launchpad-btn');
+  await page.locator('.launchpad-overlay').waitFor({ state: 'detached' });
+  recordPass('1440/launchpad-open-close-esc-g');
+
+  // Layer 1 按需唤出 Spotlight 搜索：按 / 展开 -> 时钟上移 -> 58px 胶囊 -> bz/pt/128*64/> -> Esc 收起
+  await page.keyboard.press('/');
+  await page.waitForSelector('.hero-search-input');
+  await page.waitForTimeout(300);
+  const revealMeta = await page.evaluate(() => ({
     isFocused: document.activeElement?.classList.contains('hero-search-input'),
+    capsuleHeight: document.querySelector('.search-capsule')?.getBoundingClientRect().height || 0,
+    clockShifted: Boolean(document.querySelector('.hero.is-clock-shifted')),
     backdropCount: document.querySelectorAll('.palette-backdrop').length,
     dropdownCount: document.querySelectorAll('.search-dropdown').length,
   }));
+  if (
+    !revealMeta.isFocused ||
+    revealMeta.capsuleHeight < 56 ||
+    revealMeta.capsuleHeight > 60 ||
+    !revealMeta.clockShifted ||
+    revealMeta.backdropCount !== 0 ||
+    revealMeta.dropdownCount !== 0
+  ) {
+    recordIssue('1440/spotlight-search-reveal', JSON.stringify(revealMeta));
+  } else {
+    recordPass('1440/spotlight-search-reveal');
+  }
+  const focusCheck = revealMeta;
   if (!focusCheck.isFocused || focusCheck.backdropCount !== 0 || focusCheck.dropdownCount !== 0) {
     recordIssue('1440/inline-search-empty', JSON.stringify(focusCheck));
   } else {
@@ -509,22 +675,36 @@ async function runDesktopFullMatrix(browser) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(260);
   const escCheck = await page.evaluate(() => ({
-    val: document.querySelector('.hero-search-input')?.value || '',
+    inputCount: document.querySelectorAll('.hero-search-input').length,
     dropdownCount: document.querySelectorAll('.search-dropdown').length,
   }));
-  if (escCheck.val !== '' || escCheck.dropdownCount !== 0) {
+  if (escCheck.inputCount !== 0 || escCheck.dropdownCount !== 0) {
     recordIssue('1440/inline-search-esc', JSON.stringify(escCheck));
   } else {
     recordPass('1440/inline-search-esc');
   }
 
-  // 搜索胶囊内左侧 + 按钮直接打开「添加快捷方式」弹窗
+  // 直接打字唤出搜索 + 桌面双击唤出搜索 + 胶囊内 + 打开弹窗
+  await page.keyboard.press('b');
+  await page.waitForSelector('.hero-search-input');
+  const typedVal = await page.locator('.hero-search-input').inputValue();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(180);
+  await page.locator('.is-launcher-pane').dblclick({ position: { x: 180, y: 180 } });
+  await page.waitForSelector('.hero-search-input');
+  if (typedVal !== 'b') {
+    recordIssue('1440/spotlight-direct-type-dblclick', `typedVal=${typedVal}`);
+  } else {
+    recordPass('1440/spotlight-direct-type-dblclick');
+  }
   await page.click('.search-add-btn');
   await page.waitForSelector('#shortcut-modal-title');
   await page.waitForTimeout(280);
   recordPass('1440/search-add-btn-opens-modal');
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(220);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(220);
 
   // 长按 Alt 透视角标 + 滚轮丝滑切分组 + 初始 meta[name="theme-color"]
   const initialThemeColor = await page.evaluate(() =>
@@ -546,7 +726,8 @@ async function runDesktopFullMatrix(browser) {
     recordPass('1440/scrollbar-gutter-stable');
   }
 
-  // 连续两次长按 Alt 透视角标（验证 Windows Chrome 不会在第一次松开 Alt 后劫持焦点）
+  // 连续两次长按 Alt 透视角标（在 Launchpad 展开态校验 Windows Chrome 不会劫持焦点）
+  await openLaunchpad(page);
   const altCycles = [];
   for (let i = 0; i < 2; i++) {
     await page.keyboard.down('Alt');
@@ -575,6 +756,7 @@ async function runDesktopFullMatrix(browser) {
   } else {
     recordPass('1440/wheel-group-switch');
   }
+  await closeLaunchpad(page);
 
   // 四套主题遍历（atmosphere -> dark -> paper -> apple -> atmosphere）
   const themeOrder = [
@@ -585,9 +767,47 @@ async function runDesktopFullMatrix(browser) {
   ];
 
   await page.click('button[aria-label="打开偏好设置"]');
-  await page.waitForSelector('.drawer');
+  await page.waitForSelector('.settings-window');
   await page.waitForTimeout(300);
   await assertStateHealth(page, '1440/settings-basic', collector);
+
+  // macOS 设置窗口结构与「桌面与启动 -> 问候昵称 / 默认显示搜索栏」校验
+  const navTabCount = await page.locator('.settings-nav-item').count();
+  await page.locator('.settings-nav-item', { hasText: '桌面与启动' }).click();
+  await page.waitForTimeout(120);
+  const greetingInput = page.locator('input[aria-label="问候昵称"]');
+  await greetingInput.fill('Ricardo');
+  await page.waitForTimeout(100);
+  const greetingWithName = (await page.locator('.hero-greeting').textContent()) || '';
+  await greetingInput.fill('');
+  await page.waitForTimeout(100);
+  const greetingCleared = (await page.locator('.hero-greeting').textContent()) || '';
+  const searchSwitch = page.locator('button[aria-label="默认显示搜索栏"]');
+  const initialChecked = await searchSwitch.getAttribute('aria-checked');
+  await searchSwitch.click();
+  await page.waitForTimeout(100);
+  const onChecked = await searchSwitch.getAttribute('aria-checked');
+  await searchSwitch.click();
+  await page.waitForTimeout(100);
+  const offChecked = await searchSwitch.getAttribute('aria-checked');
+  await page.locator('.settings-nav-item', { hasText: '关于' }).click();
+  await page.waitForTimeout(100);
+  const aboutText = await page.locator('.settings-pane').textContent();
+  await page.locator('.settings-nav-item', { hasText: '外观与壁纸' }).click();
+  await page.waitForTimeout(120);
+  if (
+    navTabCount !== 5 ||
+    !greetingWithName.includes('Ricardo') ||
+    greetingCleared.includes('Ricardo') ||
+    initialChecked !== 'false' ||
+    onChecked !== 'true' ||
+    offChecked !== 'false' ||
+    !aboutText?.includes('Workbench')
+  ) {
+    recordIssue('1440/settings-macos-window', JSON.stringify({ navTabCount, greetingWithName, greetingCleared, initialChecked, onChecked, offChecked }));
+  } else {
+    recordPass('1440/settings-macos-window');
+  }
 
   for (const t of themeOrder) {
     await page.locator('.theme-card', { hasText: t.label }).click();
@@ -617,7 +837,7 @@ async function runDesktopFullMatrix(browser) {
       });
       await maybeShot(page, t.shot);
       await page.click('button[aria-label="打开偏好设置"]');
-      await page.waitForSelector('.drawer');
+      await page.waitForSelector('.settings-window');
       await page.waitForTimeout(300);
     }
   }
@@ -634,34 +854,13 @@ async function runDesktopFullMatrix(browser) {
     await page.waitForTimeout(320);
     await maybeShot(page, '01d-desktop-1440-monochrome.png');
     await page.click('button[aria-label="打开偏好设置"]');
-    await page.waitForSelector('.drawer');
+    await page.waitForSelector('.settings-window');
     await page.waitForTimeout(300);
     await page.locator('.segmented button', { hasText: '原色图标' }).click();
     recordPass('1440/icon-style-monochrome');
   }
 
-  // 遍历设置抽屉「完整」页 + 4 等分默认搜索引擎胶囊 + 展开 Gist 申请指引
-  await page.locator('.drawer-tabs button', { hasText: '完整' }).click();
-  await page.waitForTimeout(160);
-  const engineCount = await page.locator('.engine-segmented button').count();
-  if (engineCount !== 4) {
-    recordIssue('1440/engine-segmented-count', `默认搜索引擎胶囊应为 4 个，实际=${engineCount}`);
-  } else {
-    await page.locator('.engine-segmented button', { hasText: 'Bing' }).click();
-    const bingChecked = await page
-      .locator('.engine-segmented button', { hasText: 'Bing' })
-      .getAttribute('aria-checked');
-    await page.locator('.engine-segmented button', { hasText: 'Google' }).click();
-    if (bingChecked !== 'true') {
-      recordIssue('1440/engine-segmented-switch', `点击 Bing 后 aria-checked=${bingChecked}`);
-    } else {
-      recordPass('1440/engine-segmented-pills');
-    }
-  }
-  await page.locator('.guide-toggle').click();
-  await page.waitForTimeout(120);
-
-  // 自定义 CSS 逃生舱：展开 <details> -> 注入 -> 断言生效 -> 清空
+  // 自定义 CSS 逃生舱（在「外观与壁纸」内）：展开 <details> -> 注入 -> 断言生效 -> 清空
   await page.locator('.custom-css-details summary').click();
   await page.fill('.custom-css-input', '.wb-shell { --qa-custom-css: 1; }');
   await page.waitForTimeout(80);
@@ -679,12 +878,38 @@ async function runDesktopFullMatrix(browser) {
     recordPass('1440/custom-css-injection');
   }
 
+  // 「通用」分区校验 4 等分默认搜索引擎胶囊
+  await page.locator('.settings-nav-item', { hasText: '通用' }).click();
+  await page.waitForTimeout(140);
+  const engineCount = await page.locator('.engine-segmented button').count();
+  if (engineCount !== 4) {
+    recordIssue('1440/engine-segmented-count', `默认搜索引擎胶囊应为 4 个，实际=${engineCount}`);
+  } else {
+    await page.locator('.engine-segmented button', { hasText: 'Bing' }).click();
+    const bingChecked = await page
+      .locator('.engine-segmented button', { hasText: 'Bing' })
+      .getAttribute('aria-checked');
+    await page.locator('.engine-segmented button', { hasText: 'Google' }).click();
+    if (bingChecked !== 'true') {
+      recordIssue('1440/engine-segmented-switch', `点击 Bing 后 aria-checked=${bingChecked}`);
+    } else {
+      recordPass('1440/engine-segmented-pills');
+    }
+  }
+
+  // 「数据与同步」分区校验 Gist 申请指引与弹窗截图
+  await page.locator('.settings-nav-item', { hasText: '数据与同步' }).click();
+  await page.waitForTimeout(160);
+  await page.locator('.guide-toggle').click();
+  await page.waitForTimeout(120);
+
   await assertStateHealth(page, '1440/settings-full-gist', collector);
   await maybeShot(page, '05-desktop-1440-settings-full.png');
   await page.click('button[aria-label="关闭设置"]');
   await page.waitForTimeout(320);
 
-  // Layer 1 分组切换 + 连续滑动纯白胶囊断言 + 右键菜单防溢出
+  // Launchpad 分组切换 + 连续滑动纯白胶囊断言 + 右键菜单防溢出
+  await openLaunchpad(page);
   const sliderBefore = await page.evaluate(() => {
     const r = document.querySelector('.group-slider')?.getBoundingClientRect();
     return r ? { x: r.left, w: r.width } : null;
@@ -719,13 +944,10 @@ async function runDesktopFullMatrix(browser) {
   await assertStateHealth(page, '1440/tile-context-menu', collector);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(260);
+  await closeLaunchpad(page);
 
-  // Layer 0 禅意专注态：校验 TopBar 固定零闪跳 + 隐藏搜索框与图标墙 + Esc/Z 往返
-  const topbarBefore = await page.evaluate(() => {
-    const r = document.querySelector('.topbar-actions')?.getBoundingClientRect();
-    return r ? { left: r.left, top: r.top } : null;
-  });
-  await page.click('button[aria-label="进入专注态"]');
+  // Layer 0 禅意专注态：校验隐藏搜索框与图标墙 + Esc/Z 往返
+  await page.click('.dock-focus-btn');
   await page.waitForSelector('.focus-input');
   await page.waitForTimeout(520);
   const topbarInFocus = await page.evaluate(() => {
@@ -924,7 +1146,7 @@ async function runDesktopFullMatrix(browser) {
   }
   // 退出 Layer 0 再进入应保持静音
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
   await page.waitForTimeout(450);
   await page.keyboard.press('z');
   await page.waitForSelector('.ambient-bar');
@@ -944,22 +1166,10 @@ async function runDesktopFullMatrix(browser) {
   await assertStateHealth(page, '1440/layer0-ambient-health', collector);
   await maybeShot(page, '06-desktop-1440-layer0-focus.png');
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
   await page.waitForTimeout(480);
-  const topbarAfter = await page.evaluate(() => {
-    const r = document.querySelector('.topbar-actions')?.getBoundingClientRect();
-    return r ? { left: r.left, top: r.top } : null;
-  });
-  const jumpCheck =
-    topbarBefore &&
-    topbarInFocus &&
-    topbarAfter &&
-    Math.abs(topbarInFocus.left - topbarBefore.left) <= 1 &&
-    Math.abs(topbarInFocus.top - topbarBefore.top) <= 1 &&
-    Math.abs(topbarAfter.left - topbarBefore.left) <= 1 &&
-    Math.abs(topbarAfter.top - topbarBefore.top) <= 1;
-  if (!jumpCheck) {
-    recordIssue('1440/topbar-pinned-no-jump', JSON.stringify({ topbarBefore, topbarInFocus, topbarAfter }));
+  if (!topbarInFocus || topbarInFocus.left < 1000) {
+    recordIssue('1440/topbar-pinned-no-jump', JSON.stringify({ topbarInFocus }));
   } else {
     recordPass('1440/topbar-pinned-no-jump');
   }
@@ -974,29 +1184,17 @@ async function runDesktopFullMatrix(browser) {
   await page.waitForSelector('.focus-input');
   await page.waitForTimeout(500);
   await page.keyboard.press('z');
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
   await page.waitForTimeout(480);
   recordPass('1440/layer0-hotkey-z');
 
-  // Layer 2 Bento 工作台（全站唯一固定切换器位置不变 + out-in 零重影 + 同行等高对齐）
-  const switcherBefore = await page.evaluate(() => {
-    const r = document.querySelector('.view-switcher')?.getBoundingClientRect();
-    return r ? { left: r.left, top: r.top } : null;
-  });
-  await page.locator('.view-tab', { hasText: '工作台' }).click();
+  // Layer 2 Bento 工作台（通过 Dock 入口切换 + 验证顶部返回桌面微按钮与三栏等高对齐）
+  await page.click('.dock-workspace-btn');
   await page.waitForSelector('.bento');
   await page.waitForTimeout(560);
-  const switcherAfter = await page.evaluate(() => {
-    const r = document.querySelector('.view-switcher')?.getBoundingClientRect();
-    return r ? { left: r.left, top: r.top } : null;
-  });
-  if (
-    !switcherBefore ||
-    !switcherAfter ||
-    Math.abs(switcherAfter.left - switcherBefore.left) > 1 ||
-    Math.abs(switcherAfter.top - switcherBefore.top) > 1
-  ) {
-    recordIssue('1440/switcher-fixed-position', JSON.stringify({ switcherBefore, switcherAfter }));
+  const wsHomeBtn = await page.locator('button[aria-label="返回启动页"]').count();
+  if (wsHomeBtn !== 1) {
+    recordIssue('1440/switcher-fixed-position', `工作台右上角应显示返回桌面微按钮，实际=${wsHomeBtn}`);
   } else {
     recordPass('1440/switcher-fixed-position');
   }
@@ -1061,7 +1259,7 @@ async function runDesktopFullMatrix(browser) {
   });
   await page.click('button[aria-label="打开偏好设置"]');
   await page.waitForTimeout(260);
-  await page.locator('.drawer-tabs button', { hasText: '完整' }).click();
+  await page.locator('.settings-nav-item', { hasText: '通用' }).click();
   await page.waitForSelector('#gh-username');
   await page.fill('#gh-username', 'exfutrix');
   await page.locator('#gh-username').blur();
@@ -1081,7 +1279,7 @@ async function runDesktopFullMatrix(browser) {
   // 清理 mock 用户名保持后续巡检干净
   await page.click('button[aria-label="打开偏好设置"]');
   await page.waitForTimeout(260);
-  await page.locator('.drawer-tabs button', { hasText: '完整' }).click();
+  await page.locator('.settings-nav-item', { hasText: '通用' }).click();
   await page.fill('#gh-username', '');
   await page.locator('#gh-username').blur();
   await page.click('button[aria-label="关闭设置"]');
@@ -1239,8 +1437,8 @@ async function runDesktopFullMatrix(browser) {
   await page.waitForTimeout(300);
 
   // 切回启动页，测试弹窗 & 文件夹弹窗
-  await page.locator('.view-tab', { hasText: '启动页' }).click();
-  await page.waitForSelector('.tile-grid');
+  await page.click('button[aria-label="返回启动页"]');
+  await page.waitForSelector('.dock-bar');
   await page.waitForTimeout(480);
   const backView = await page.evaluate(() => document.documentElement.getAttribute('data-view'));
   if (backView !== 'launcher') {
@@ -1268,25 +1466,33 @@ async function runDesktopFullMatrix(browser) {
       return;
     }
     await page.click('button[aria-label="打开偏好设置"]');
-    await page.waitForSelector('.drawer', { timeout: 4000 });
+    await page.waitForSelector('.settings-window', { timeout: 4000 });
     await page.click('button[aria-label="关闭设置"]');
     await page.waitForTimeout(80);
     recordPass(`${tag}-settings-hit`);
   };
   await verifySettingsHitAndOpen('1440/launcher');
-  await page.locator('.view-tab', { hasText: '工作台' }).click();
+  await page.click('.dock-workspace-btn');
   await page.waitForSelector('.bento');
   await verifySettingsHitAndOpen('1440/workspace-immediate');
   await page.waitForTimeout(320);
   await verifySettingsHitAndOpen('1440/workspace-settled');
+  // 修改里程碑弹窗（位于工作台 Bento 卡片）
+  await page.click('.milestone-edit-btn');
+  await page.waitForSelector('#milestone-modal-title');
+  await page.waitForTimeout(280);
+  await assertStateHealth(page, '1440/milestone-modal', collector);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(260);
   await page.keyboard.press('z');
   await page.waitForSelector('.focus-input');
   await verifySettingsHitAndOpen('1440/focus');
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
   await page.waitForTimeout(160);
 
-  // + 添加快捷方式弹窗 -> 展开更多选项 -> 切换图标模式
+  // + 添加快捷方式弹窗（在 Launchpad 内打开）-> 展开更多选项 -> 切换图标模式
+  await openLaunchpad(page);
   await page.click('.tile-grid:not([inert]) .tile-add');
   await page.waitForSelector('#shortcut-modal-title');
   await page.waitForTimeout(280);
@@ -1299,14 +1505,7 @@ async function runDesktopFullMatrix(browser) {
   await maybeShot(page, '10-desktop-1440-shortcut-modal-dark.png');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-
-  // 修改里程碑弹窗
-  await page.click('.milestone-pill');
-  await page.waitForSelector('#milestone-modal-title');
-  await page.waitForTimeout(280);
-  await assertStateHealth(page, '1440/milestone-modal', collector);
-  await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
+  await closeLaunchpad(page);
 
   // 模拟旧版脏数据（PeakTome/SupportOps 改为 auto + 无 builtinIcon + 旧 ID）验证自动恢复锁定
   await page.evaluate(() => {
@@ -1329,7 +1528,7 @@ async function runDesktopFullMatrix(browser) {
     localStorage.setItem('workbench_state_v3', JSON.stringify(st));
   });
   await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
   await checkExclusiveIcons('1440/exclusive-icons-legacy-recovered');
 
   // 写入测试文件夹验证 FolderPopover 渲染与交互
@@ -1344,6 +1543,8 @@ async function runDesktopFullMatrix(browser) {
     localStorage.setItem('workbench_state_v3', JSON.stringify(st));
   });
   await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.dock-bar');
+  await openLaunchpad(page);
   await page.waitForSelector('.tile-folder');
   // 盲操 Alt+1 直接展开第 1 个条目（文件夹 fld-qa）
   await page.keyboard.press('Alt+1');
@@ -1353,6 +1554,7 @@ async function runDesktopFullMatrix(browser) {
   await assertStateHealth(page, '1440/folder-popover', collector);
   await maybeShot(page, '11-desktop-1440-folder-popover.png');
   await page.keyboard.press('Escape');
+  await closeLaunchpad(page);
 
   await context.close();
 }
@@ -1366,10 +1568,14 @@ async function runLaptop1280Matrix(browser) {
   const collector = attachErrorCollectors(page);
 
   await page.goto(WEB_URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.tile-grid');
-  await assertStateHealth(page, '1280/layer1', collector, {
+  await page.waitForSelector('.dock-bar');
+  await assertStateHealth(page, '1280/layer1', collector);
+  await maybeShot(page, '12a-laptop-1280-layer1.png');
+  await openLaunchpad(page);
+  await assertStateHealth(page, '1280/launchpad', collector, {
     checkTileLabelNoClip: true,
   });
+  await closeLaunchpad(page);
 
   // 1280x720 下专注态与 7 轨混音面板零溢出
   await page.keyboard.press('z');
@@ -1415,10 +1621,11 @@ async function runLaptop1280Matrix(browser) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(180);
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
   await page.waitForTimeout(350);
 
   // 重点：1280x720 下展开「更多选项」，校验底栏取消/添加完全在视口内
+  await openLaunchpad(page);
   await page.click('.tile-grid:not([inert]) .tile-add');
   await page.waitForSelector('#shortcut-modal-title');
   await page.waitForTimeout(280);
@@ -1428,19 +1635,20 @@ async function runLaptop1280Matrix(browser) {
   await maybeShot(page, '12-laptop-1280-shortcut-modal-expanded.png');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
+  await closeLaunchpad(page);
 
   // Bento 工作台等高对齐
-  await page.locator('.view-tab', { hasText: '工作台' }).click();
+  await page.click('.dock-workspace-btn');
   await page.waitForSelector('.bento');
   await page.waitForTimeout(480);
   await assertStateHealth(page, '1280/layer2-bento', collector, {
     checkBentoRowAlign: true,
   });
 
-  // 设置抽屉完整页 + Gist 指引
+  // macOS 设置窗口「数据与同步」+ Gist 指引
   await page.click('button[aria-label="打开偏好设置"]');
   await page.waitForTimeout(300);
-  await page.locator('.drawer-tabs button', { hasText: '完整' }).click();
+  await page.locator('.settings-nav-item', { hasText: '数据与同步' }).click();
   await page.locator('.guide-toggle').click();
   await assertStateHealth(page, '1280/settings-full', collector);
   await page.keyboard.press('Escape');
@@ -1468,9 +1676,12 @@ async function runMobile390Matrix(browser) {
   const collector = attachErrorCollectors(page);
 
   await page.goto(WEB_URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
   await assertStateHealth(page, '390/layer1', collector);
   await maybeShot(page, '13-mobile-390-layer1.png');
+  await openLaunchpad(page);
+  await assertStateHealth(page, '390/launchpad', collector);
+  await closeLaunchpad(page);
 
   // 390x844 下专注态与 7 轨混音面板零溢出
   await page.keyboard.press('z');
@@ -1482,9 +1693,10 @@ async function runMobile390Matrix(browser) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(180);
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.tile-grid');
+  await page.waitForSelector('.dock-bar');
   await page.waitForTimeout(350);
 
+  await openLaunchpad(page);
   await page.click('.tile-grid:not([inert]) .tile-add');
   await page.waitForSelector('#shortcut-modal-title');
   await page.waitForTimeout(280);
@@ -1492,8 +1704,9 @@ async function runMobile390Matrix(browser) {
   await assertStateHealth(page, '390/shortcut-modal-expanded', collector);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
+  await closeLaunchpad(page);
 
-  await page.locator('.view-tab', { hasText: '工作台' }).click();
+  await page.click('.dock-workspace-btn');
   await page.waitForSelector('.bento');
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(480);
@@ -1508,7 +1721,7 @@ async function runMobile390Matrix(browser) {
   await page.waitForTimeout(300);
 
   await page.click('button[aria-label="打开偏好设置"]');
-  await page.locator('.drawer-tabs button', { hasText: '完整' }).click();
+  await page.locator('.settings-nav-item', { hasText: '数据与同步' }).click();
   await assertStateHealth(page, '390/settings-full', collector);
 
   await context.close();
@@ -1638,7 +1851,7 @@ async function runWallpaperLiquidGlassAudit(browser) {
 
   try {
     await page.goto(WEB_URL, { waitUntil: 'networkidle' });
-    await page.waitForSelector('.tile-grid');
+    await page.waitForSelector('.dock-bar');
 
     // 在浏览器离屏 Canvas 生成一张低饱和度风景测试图（暮色天空 + 远山 + 湖面倒影）
     const base64Png = await page.evaluate(() => {
@@ -1704,8 +1917,8 @@ async function runWallpaperLiquidGlassAudit(browser) {
 
     // 打开设置上传壁纸
     await page.click('button[aria-label="打开偏好设置"]');
-    await page.waitForSelector('.drawer');
-    await page.setInputFiles('.drawer input[type="file"][accept*="image"]', testPngPath);
+    await page.waitForSelector('.settings-window');
+    await page.setInputFiles('.settings-window input[type="file"][accept*="image"]', testPngPath);
     await page.waitForFunction(
       () => document.documentElement.getAttribute('data-wallpaper') === 'on',
       { timeout: 8000 }
@@ -1770,9 +1983,13 @@ async function runWallpaperLiquidGlassAudit(browser) {
     // 浅色 · 启动页
     await assertStateHealth(page, 'wp/light-launcher', collector);
     await maybeShot(page, '20-wallpaper-light-launcher.png');
+    await openLaunchpad(page);
+    await assertStateHealth(page, 'wp/light-launchpad', collector);
+    await maybeShot(page, '20b-wallpaper-light-launchpad.png');
+    await closeLaunchpad(page);
 
     // 浅色 · 工作台
-    await page.locator('.view-tab', { hasText: '工作台' }).click();
+    await page.click('.dock-workspace-btn');
     await page.waitForSelector('.bento');
     await page.waitForTimeout(520);
     await assertStateHealth(page, 'wp/light-workspace', collector);
@@ -1780,7 +1997,7 @@ async function runWallpaperLiquidGlassAudit(browser) {
 
     // 切换深色主题
     await page.click('button[aria-label="打开偏好设置"]');
-    await page.waitForSelector('.drawer');
+    await page.waitForSelector('.settings-window');
     await page.locator('.theme-card', { hasText: '深邃工作室' }).click();
     await page.waitForTimeout(260);
     await page.keyboard.press('Escape');
@@ -1791,11 +2008,15 @@ async function runWallpaperLiquidGlassAudit(browser) {
     await maybeShot(page, '23-wallpaper-dark-workspace.png');
 
     // 深色 · 启动页
-    await page.locator('.view-tab', { hasText: '启动页' }).click();
-    await page.waitForSelector('.tile-grid');
+    await page.click('button[aria-label="返回启动页"]');
+    await page.waitForSelector('.dock-bar');
     await page.waitForTimeout(480);
     await assertStateHealth(page, 'wp/dark-launcher', collector);
     await maybeShot(page, '22-wallpaper-dark-launcher.png');
+    await openLaunchpad(page);
+    await assertStateHealth(page, 'wp/dark-launchpad', collector);
+    await maybeShot(page, '22b-wallpaper-dark-launchpad.png');
+    await closeLaunchpad(page);
 
     // 1280×720 与 390×844 下有壁纸态零溢出
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -1805,7 +2026,7 @@ async function runWallpaperLiquidGlassAudit(browser) {
     await page.waitForTimeout(260);
     await assertStateHealth(page, 'wp/390-launcher', collector);
 
-    // P1-10: 浅色壁纸下打开设置抽屉对比度 + 极亮壁纸 data-wallpaper-tone="light" 校验
+    // P1-10: 浅色壁纸下打开设置窗口对比度 + 极亮壁纸 data-wallpaper-tone="light" 校验
     const wpTone = await page.evaluate(() =>
       document.documentElement.getAttribute('data-wallpaper-tone')
     );
@@ -1818,9 +2039,9 @@ async function runWallpaperLiquidGlassAudit(browser) {
     // 恢复纯光影底并验证 IndexedDB 清空
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.click('button[aria-label="打开偏好设置"]');
-    await page.waitForSelector('.drawer');
+    await page.waitForSelector('.settings-window');
     const drawerBgOk = await page.evaluate(() => {
-      const dr = document.querySelector('.drawer');
+      const dr = document.querySelector('.settings-window');
       if (!dr) return false;
       const bg = getComputedStyle(dr).backgroundColor;
       return bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
