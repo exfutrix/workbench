@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fadeSoft, popSoft } from '$lib/motion';
+  import { popSoft } from '$lib/motion';
   import { SYNC_IDLE_FLAG_KEY } from '$lib/storage';
   import { store } from '$lib/store.svelte';
   import type {
@@ -163,6 +163,23 @@
     actions: [],
   });
 
+  let hasSwitchedView = $state(false);
+  let lastObservedMode = $state<'launcher' | 'workspace' | 'focus' | null>(null);
+
+  $effect(() => {
+    const mode = store.data.settings.focusMode
+      ? 'focus'
+      : store.data.settings.activeView;
+    if (lastObservedMode === null) {
+      lastObservedMode = mode;
+      return;
+    }
+    if (mode !== lastObservedMode) {
+      hasSwitchedView = true;
+      lastObservedMode = mode;
+    }
+  });
+
   $effect(() => {
     if (store.data.settings.focusMode) ensureFocusLayer();
     else if (store.data.settings.activeView === 'workspace') ensureWorkspaceBento();
@@ -198,10 +215,11 @@
   onMount(() => {
     void store.init();
 
-    // 空闲时静默预取工作台与专注态，确保切页依然零等待
+    // 空闲时静默预取工作台、专注态与设置抽屉，确保切页与打开设置零竞态
     const prefetchViews = () => {
       ensureWorkspaceBento();
       ensureFocusLayer();
+      ensureSettingsDrawer();
     };
     if (typeof requestIdleCallback === 'function') {
       requestIdleCallback(prefetchViews);
@@ -554,52 +572,54 @@
 {/if}
 
 <!-- 独立视口右上角固定控制层：脱离一切带 transform 的容器，永不闪跳 -->
-<TopBar onOpenSettings={() => (settingsOpen = true)} />
+<TopBar
+  onOpenSettings={() => {
+    ctxState.open = false;
+    ensureSettingsDrawer();
+    settingsOpen = true;
+  }}
+/>
 
 <div class="wb-shell">
-  <!-- 全站唯一固定顶部居中切换器（无外框，切换时不销毁重建） -->
+  <!-- 全站唯一固定顶部居中切换器（独立毛玻璃轨道，切换时不销毁重建） -->
   <header class="wb-top-nav">
     {#if store.data.settings.focusMode}
-      <div
-        class="top-nav-slot focus-indicator"
-        in:fadeSoft={{ duration: 140 }}
-      >
+      <div class="top-nav-slot focus-indicator">
         禅意专注态 · 按 Esc 或 Z 返回
       </div>
     {:else}
-      <div
-        class="top-nav-slot"
-        in:fadeSoft={{ duration: 140 }}
-      >
+      <div class="top-nav-slot">
         <ViewSwitcher />
       </div>
     {/if}
   </header>
 
   <main class="wb-main">
-    <div class="view-stage">
-      {#if currentMode === 'workspace'}
-        <div
-          class="view-pane is-workspace-pane"
-          in:popSoft={{ duration: 150, y: 6, scale: 0.994 }}
-        >
-          {#if WorkspaceBentoComp}
+    {#if currentMode === 'focus' && FocusLayerComp}
+      <div class="view-pane is-focus-pane">
+        <FocusLayerComp shortcutsDisabled={isOverlayOpen()} />
+      </div>
+    {:else}
+      <!-- visionOS 原地微景深切换：零横滑空气墙、零空屏帧、零父级 opacity 闪透 -->
+      <div class="view-stage">
+        {#if WorkspaceBentoComp}
+          <section
+            class="view-pane is-workspace-pane"
+            class:is-hidden={currentMode !== 'workspace'}
+            data-motion={hasSwitchedView ? 'enter' : 'idle'}
+            aria-label="工作台"
+            aria-hidden={currentMode !== 'workspace'}
+          >
             <WorkspaceBentoComp onEditMilestone={() => (milestoneOpen = true)} />
-          {/if}
-        </div>
-      {:else if currentMode === 'focus'}
-        <div
-          class="view-pane is-focus-pane"
-          in:popSoft={{ duration: 180, y: 0, scale: 0.988 }}
-        >
-          {#if FocusLayerComp}
-            <FocusLayerComp shortcutsDisabled={isOverlayOpen()} />
-          {/if}
-        </div>
-      {:else}
-        <div
+          </section>
+        {/if}
+
+        <section
           class="view-pane is-launcher-pane"
-          in:popSoft={{ duration: 150, y: 6, scale: 0.994 }}
+          class:is-hidden={currentMode !== 'launcher'}
+          data-motion={hasSwitchedView ? 'enter' : 'idle'}
+          aria-label="启动页"
+          aria-hidden={currentMode !== 'launcher'}
         >
           <HeroHeader
             bind:this={heroRef}
@@ -665,9 +685,9 @@
               groupModalOpen = true;
             }}
           />
-        </div>
-      {/if}
-    </div>
+        </section>
+      </div>
+    {/if}
   </main>
 </div>
 
@@ -803,21 +823,39 @@
 
   .view-stage {
     width: 100%;
-    display: grid;
-    justify-items: center;
-    align-items: start;
-  }
-
-  .view-pane {
-    grid-area: 1 / 1;
-    width: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
   }
 
+  .view-pane {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transform-origin: center 35%;
+  }
+
+  .view-pane.is-hidden {
+    display: none;
+  }
+
+  .view-pane[data-motion='enter'] {
+    animation: view-micro-depth 420ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
+  }
+
+  @keyframes view-micro-depth {
+    from {
+      transform: scale(0.968);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+
   .is-launcher-pane {
-    padding-top: clamp(14px, 4.5vh, 48px);
+    justify-content: flex-start;
+    padding-top: clamp(28px, 6vh, 64px);
   }
 
   .is-workspace-pane {
@@ -828,5 +866,11 @@
     min-height: calc(100vh - 120px);
     justify-content: center;
     padding-bottom: 8vh;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .view-pane[data-motion='enter'] {
+      animation: none !important;
+    }
   }
 </style>

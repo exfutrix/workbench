@@ -16,6 +16,7 @@
   import { popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { SoundId } from '$lib/types';
+  import type RainOverlayType from './RainOverlay.svelte';
 
   interface Props {
     shortcutsDisabled?: boolean;
@@ -181,6 +182,50 @@
       isPlaying = false;
       audioMod?.pauseAll();
     };
+  });
+
+  let RainOverlayComp = $state<typeof RainOverlayType | null>(null);
+  let rainMode = $state<'auto' | 'on' | 'off'>(
+    (() => {
+      try {
+        const v = localStorage.getItem('workbench_rain_visual');
+        return v === 'on' || v === 'off' ? v : 'auto';
+      } catch {
+        return 'auto';
+      }
+    })()
+  );
+
+  function cycleRainMode() {
+    rainMode = rainMode === 'auto' ? 'on' : rainMode === 'on' ? 'off' : 'auto';
+    try {
+      localStorage.setItem('workbench_rain_visual', rainMode);
+    } catch {
+      // 忽略受限环境
+    }
+  }
+
+  let rainIntensity = $derived.by(() => {
+    if (!isPlaying) return 0;
+    const t = store.data.settings.ambientSound?.tracks;
+    if (!t) return 0;
+    const maxRain = Math.max(t['light-rain'] ?? 0, t['rain-on-leaves'] ?? 0, (t.droplets ?? 0) * 0.75);
+    if (maxRain <= 0) return 0;
+    return Math.min(1, 0.3 + maxRain * 0.7);
+  });
+
+  let shouldShowRain = $derived(
+    rainMode === 'on' || (rainMode === 'auto' && rainIntensity > 0)
+  );
+  let effectiveRainIntensity = $derived(rainIntensity > 0 ? rainIntensity : 0.55);
+  let rainModeLabel = $derived(
+    rainMode === 'auto' ? '雨景动画：自动（随雨声联动）' : rainMode === 'on' ? '雨景动画：常开' : '雨景动画：关闭'
+  );
+
+  $effect(() => {
+    if (shouldShowRain && !RainOverlayComp) {
+      void import('./RainOverlay.svelte').then((m) => (RainOverlayComp = m.default));
+    }
   });
 
   let activeEntries = $derived(
@@ -441,6 +486,9 @@
 <svelte:window onpointerdown={handleWindowPointerDown} />
 
 <section class="focus-layer" aria-label="禅意专注态">
+  {#if RainOverlayComp}
+    <RainOverlayComp active={shouldShowRain} intensity={effectiveRainIntensity} />
+  {/if}
   <div class="focus-clock-time tabular" aria-label={`当前时间 ${timeText}`}>
     {timeText}
   </div>
@@ -549,6 +597,19 @@
           {/if}
         </button>
       {/if}
+
+      <span class="pomo-sep" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="ambient-mute-btn rain-visual-btn"
+        class:is-active={shouldShowRain}
+        class:is-off={rainMode === 'off'}
+        aria-label={rainModeLabel}
+        title={rainModeLabel}
+        onclick={cycleRainMode}
+      >
+        <CloudRain size={13} strokeWidth={1.85} />
+      </button>
     </div>
 
     {#if mixerOpen}
@@ -696,12 +757,18 @@
 
 <style>
   .focus-layer {
+    position: relative;
     width: 100%;
     max-width: 560px;
     display: flex;
     flex-direction: column;
     align-items: center;
     text-align: center;
+  }
+
+  .focus-layer > :not(:global(.wb-rain-canvas)) {
+    position: relative;
+    z-index: 1;
   }
 
   .focus-clock-time {
@@ -999,6 +1066,14 @@
     .playing-dot {
       animation: none;
     }
+  }
+
+  .ambient-mute-btn.is-active {
+    color: var(--accent);
+  }
+
+  .ambient-mute-btn.is-off {
+    opacity: 0.45;
   }
 
   .ambient-mute-btn {

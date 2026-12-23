@@ -1,6 +1,5 @@
 <script lang="ts">
   import Plus from 'lucide-svelte/icons/plus';
-  import { popSoft } from '$lib/motion';
   import { store } from '$lib/store.svelte';
   import type { ContextMenuAction, Folder, Group, ShortcutItem } from '$lib/types';
   import AppBrandIcon from './AppBrandIcon.svelte';
@@ -135,27 +134,46 @@
     top: 0,
     width: 0,
     height: 0,
+    barWidth: 0,
+    barHeight: 0,
     ready: false,
     animated: false,
   });
 
-  function measureActiveGroupPill() {
-    if (!groupBarEl) return;
-    const activeBtn = groupBarEl.querySelector<HTMLElement>('.group-pill.active');
-    if (!activeBtn) {
-      sliderStyle.ready = false;
-      return;
+  let activeClipPath = $derived.by(() => {
+    if (!sliderStyle.ready || sliderStyle.barWidth === 0 || sliderStyle.barHeight === 0) {
+      return 'inset(0px 100% 0px 0px round 999px)';
     }
-    const nextLeft = activeBtn.offsetLeft;
-    const nextTop = activeBtn.offsetTop;
-    const nextWidth = activeBtn.offsetWidth;
-    const nextHeight = activeBtn.offsetHeight;
+    const right = Math.max(0, sliderStyle.barWidth - (sliderStyle.left + sliderStyle.width));
+    const bottom = Math.max(0, sliderStyle.barHeight - (sliderStyle.top + sliderStyle.height));
+    return `inset(${sliderStyle.top}px ${right}px ${bottom}px ${sliderStyle.left}px round 999px)`;
+  });
+
+  function measureActiveGroupPill() {
+    if (!groupBarEl || groupBarEl.offsetWidth === 0) return;
+    const activeBtn = groupBarEl.querySelector<HTMLElement>('.group-pill.active');
+    if (!activeBtn || activeBtn.offsetWidth === 0) return;
+    const barRect = groupBarEl.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    const cs = getComputedStyle(groupBarEl);
+    const bLeft = parseFloat(cs.borderLeftWidth) || 0;
+    const bRight = parseFloat(cs.borderRightWidth) || 0;
+    const bTop = parseFloat(cs.borderTopWidth) || 0;
+    const bBottom = parseFloat(cs.borderBottomWidth) || 0;
+    const nextLeft = btnRect.left - barRect.left - bLeft;
+    const nextTop = btnRect.top - barRect.top - bTop;
+    const nextWidth = btnRect.width;
+    const nextHeight = btnRect.height;
+    const nextBarWidth = Math.max(0, barRect.width - bLeft - bRight);
+    const nextBarHeight = Math.max(0, barRect.height - bTop - bBottom);
     const wasReady = sliderStyle.ready;
 
     sliderStyle.left = nextLeft;
     sliderStyle.top = nextTop;
     sliderStyle.width = nextWidth;
     sliderStyle.height = nextHeight;
+    sliderStyle.barWidth = nextBarWidth;
+    sliderStyle.barHeight = nextBarHeight;
     sliderStyle.ready = true;
     if (!wasReady) {
       requestAnimationFrame(() => {
@@ -164,8 +182,17 @@
     }
   }
 
+  let hasSwitchedGroup = $state(false);
+  let prevGroupId: string | null = null;
+
   $effect(() => {
-    const _active = store.data.settings.activeGroupId;
+    const active = store.data.settings.activeGroupId;
+    if (prevGroupId === null) {
+      prevGroupId = active;
+    } else if (active !== prevGroupId) {
+      hasSwitchedGroup = true;
+      prevGroupId = active;
+    }
     const _count = orderedGroups.length;
     const _el = groupBarEl;
     if (!_el) return;
@@ -180,7 +207,7 @@
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(onResize);
-      ro.observe(el);
+      ro.observe(el, { box: 'border-box' });
     }
     return () => {
       window.removeEventListener('resize', onResize);
@@ -188,10 +215,9 @@
     };
   });
 
-  let visibleEntries = $derived.by<TopEntry[]>(() => {
-    const active = store.data.settings.activeGroupId;
+  function getEntriesForGroup(groupId: string): TopEntry[] {
     const scList: TopEntry[] = store.data.shortcuts
-      .filter((s) => !s.folderId && (active === 'all' || s.groupId === active))
+      .filter((s) => !s.folderId && (groupId === 'all' || s.groupId === groupId))
       .map((s) => ({
         kind: 'shortcut' as const,
         id: s.id,
@@ -201,7 +227,7 @@
       }));
 
     const fldList: TopEntry[] = store.data.folders
-      .filter((f) => active === 'all' || f.groupId === active)
+      .filter((f) => groupId === 'all' || f.groupId === groupId)
       .map((f) => ({
         kind: 'folder' as const,
         id: f.id,
@@ -214,7 +240,11 @@
       }));
 
     return [...scList, ...fldList].sort((a, b) => a.order - b.order);
-  });
+  }
+
+  let visibleEntries = $derived.by<TopEntry[]>(() =>
+    getEntriesForGroup(store.data.settings.activeGroupId)
+  );
 
   function clearDwell() {
     if (dwellTimer) {
@@ -295,7 +325,12 @@
     const key = () => `${current.kind}:${current.id}`;
 
     function bind(mod: DndBundle | null) {
-      if (!mod || cleanup) return;
+      if (!mod) {
+        cleanup?.();
+        cleanup = null;
+        return;
+      }
+      if (cleanup) return;
       cleanup = mod.combine(
         mod.draggable({
           element: node,
@@ -755,119 +790,138 @@
     >
       <Plus size={14} strokeWidth={1.75} />
     </button>
+
+    <div
+      class="group-active-layer"
+      class:animated={sliderStyle.animated}
+      style:clip-path={activeClipPath}
+      style:opacity={sliderStyle.ready ? 1 : 0}
+      aria-hidden="true"
+    >
+      <span class="group-pill-mirror">全部</span>
+      {#each orderedGroups as grp (grp.id)}
+        <span class="group-pill-mirror">{grp.name}</span>
+      {/each}
+      <span class="group-pill-mirror group-add-spacer"></span>
+    </div>
   </div>
 
-  <div class="tile-grid">
-    {#each visibleEntries as entry, idx (`${entry.kind}:${entry.id}`)}
-      {@const eKey = `${entry.kind}:${entry.id}`}
-      {@const isTarget = hoverTargetKey === eKey && draggingKey !== eKey}
-      {#if entry.kind === 'shortcut'}
-        {@const item = entry.data}
-        <a
-          href={item.url}
-          class="tile"
-          class:is-dragging={draggingKey === eKey}
-          class:is-picked={kbPickKey === eKey}
-          class:drop-before={isTarget && hoverMode === 'before'}
-          class:drop-after={isTarget && hoverMode === 'after'}
-          class:drop-merge={isTarget && hoverMode === 'merge'}
-          in:popSoft={{ duration: 140, y: 0, scale: 0.96, opacityFrom: 0.35 }}
-          use:entryDnD={{ kind: 'shortcut', id: item.id, dnd: dndMod }}
-          onclick={(e) => handleTileClick(e, item)}
-          oncontextmenu={(e) => handleTileContext(e, item)}
-          onkeydown={(e) => handleEntryKeydown(e, entry)}
-          title={item.alias ? `${item.title} · 短码: ${item.alias}` : item.title}
-        >
-          <span class="tile-icon squircle">
-            <AppBrandIcon
-              title={item.title}
-              url={item.url}
-              iconMode={item.iconMode}
-              builtinIcon={item.builtinIcon}
-              iconCacheKey={item.iconCacheKey}
-              normalizedMode={item.normalizedMode}
-              iconNeedsLightPlate={item.iconNeedsLightPlate}
-              iconNeedsDarkPlate={item.iconNeedsDarkPlate}
-              badgeColor={item.badgeColor}
-              badgeText={item.badgeText}
-              size={store.data.settings.iconSize === 'compact' ? 24 : 28}
-            />
-            {#if idx < 9}
-              <span class="tile-peek-num mono" class:visible={altPeeking} aria-hidden="true">
-                {idx + 1}
+  <div class="tile-grid-stage">
+    {#key store.data.settings.activeGroupId}
+      <div
+        class="tile-grid"
+        class:is-micro-depth={hasSwitchedGroup}
+      >
+        {#each visibleEntries as entry, idx (`${entry.kind}:${entry.id}`)}
+          {@const eKey = `${entry.kind}:${entry.id}`}
+          {@const isTarget = hoverTargetKey === eKey && draggingKey !== eKey}
+          {#if entry.kind === 'shortcut'}
+            {@const item = entry.data}
+            <a
+              href={item.url}
+              class="tile"
+              class:is-dragging={draggingKey === eKey}
+              class:is-picked={kbPickKey === eKey}
+              class:drop-before={isTarget && hoverMode === 'before'}
+              class:drop-after={isTarget && hoverMode === 'after'}
+              class:drop-merge={isTarget && hoverMode === 'merge'}
+              use:entryDnD={{ kind: 'shortcut', id: item.id, dnd: dndMod }}
+              onclick={(e) => handleTileClick(e, item)}
+              oncontextmenu={(e) => handleTileContext(e, item)}
+              onkeydown={(e) => handleEntryKeydown(e, entry)}
+              title={item.alias ? `${item.title} · 短码: ${item.alias}` : item.title}
+            >
+              <span class="tile-icon squircle">
+                <AppBrandIcon
+                  title={item.title}
+                  url={item.url}
+                  iconMode={item.iconMode}
+                  builtinIcon={item.builtinIcon}
+                  iconCacheKey={item.iconCacheKey}
+                  normalizedMode={item.normalizedMode}
+                  iconNeedsLightPlate={item.iconNeedsLightPlate}
+                  iconNeedsDarkPlate={item.iconNeedsDarkPlate}
+                  badgeColor={item.badgeColor}
+                  badgeText={item.badgeText}
+                  size={store.data.settings.iconSize === 'compact' ? 24 : 28}
+                />
+                {#if idx < 9}
+                  <span class="tile-peek-num mono" class:visible={altPeeking} aria-hidden="true">
+                    {idx + 1}
+                  </span>
+                {/if}
+                {#if item.alias}
+                  <span class="tile-alias mono" aria-hidden="true">{item.alias}</span>
+                {/if}
               </span>
-            {/if}
-            {#if item.alias}
-              <span class="tile-alias mono" aria-hidden="true">{item.alias}</span>
-            {/if}
-          </span>
-          <span class="tile-label">{item.title}</span>
-        </a>
-      {:else}
-        {@const fld = entry.data}
+              <span class="tile-label">{item.title}</span>
+            </a>
+          {:else}
+            {@const fld = entry.data}
+            <button
+              type="button"
+              class="tile tile-folder"
+              class:is-dragging={draggingKey === eKey}
+              class:is-picked={kbPickKey === eKey}
+              class:drop-before={isTarget && hoverMode === 'before'}
+              class:drop-after={isTarget && hoverMode === 'after'}
+              class:drop-merge={isTarget && hoverMode === 'merge'}
+              use:entryDnD={{ kind: 'folder', id: fld.id, dnd: dndMod }}
+              onclick={() => {
+                if (kbPickKey === null) onOpenFolder(fld);
+              }}
+              oncontextmenu={(e) => handleFolderContext(e, fld)}
+              onkeydown={(e) => handleEntryKeydown(e, entry)}
+              title={`文件夹「${fld.name}」· ${entry.items.length} 项`}
+            >
+              <span class="tile-icon folder-box squircle">
+                <span class="folder-mini-grid">
+                  {#each entry.items.slice(0, 4) as mini (mini.id)}
+                    <span class="mini-cell">
+                      <AppBrandIcon
+                        title={mini.title}
+                        url={mini.url}
+                        iconMode={mini.iconMode}
+                        builtinIcon={mini.builtinIcon}
+                        iconCacheKey={mini.iconCacheKey}
+                        normalizedMode={mini.normalizedMode}
+                        iconNeedsLightPlate={mini.iconNeedsLightPlate}
+                        iconNeedsDarkPlate={mini.iconNeedsDarkPlate}
+                        badgeColor={mini.badgeColor}
+                        badgeText={mini.badgeText}
+                        size={12}
+                      />
+                    </span>
+                  {/each}
+                </span>
+                {#if idx < 9}
+                  <span class="tile-peek-num mono" class:visible={altPeeking} aria-hidden="true">
+                    {idx + 1}
+                  </span>
+                {/if}
+              </span>
+              <span class="tile-label">{fld.name}</span>
+            </button>
+          {/if}
+        {/each}
+
         <button
           type="button"
-          class="tile tile-folder"
-          class:is-dragging={draggingKey === eKey}
-          class:is-picked={kbPickKey === eKey}
-          class:drop-before={isTarget && hoverMode === 'before'}
-          class:drop-after={isTarget && hoverMode === 'after'}
-          class:drop-merge={isTarget && hoverMode === 'merge'}
-          in:popSoft={{ duration: 140, y: 0, scale: 0.96, opacityFrom: 0.35 }}
-          use:entryDnD={{ kind: 'folder', id: fld.id, dnd: dndMod }}
-          onclick={() => {
-            if (kbPickKey === null) onOpenFolder(fld);
-          }}
-          oncontextmenu={(e) => handleFolderContext(e, fld)}
-          onkeydown={(e) => handleEntryKeydown(e, entry)}
-          title={`文件夹「${fld.name}」· ${entry.items.length} 项`}
+          class="tile tile-add"
+          onclick={() =>
+            onAddShortcut(
+              store.data.settings.activeGroupId === 'all'
+                ? undefined
+                : store.data.settings.activeGroupId
+            )}
         >
-          <span class="tile-icon folder-box squircle">
-            <span class="folder-mini-grid">
-              {#each entry.items.slice(0, 4) as mini (mini.id)}
-                <span class="mini-cell">
-                  <AppBrandIcon
-                    title={mini.title}
-                    url={mini.url}
-                    iconMode={mini.iconMode}
-                    builtinIcon={mini.builtinIcon}
-                    iconCacheKey={mini.iconCacheKey}
-                    normalizedMode={mini.normalizedMode}
-                    iconNeedsLightPlate={mini.iconNeedsLightPlate}
-                    iconNeedsDarkPlate={mini.iconNeedsDarkPlate}
-                    badgeColor={mini.badgeColor}
-                    badgeText={mini.badgeText}
-                    size={12}
-                  />
-                </span>
-              {/each}
-            </span>
-            {#if idx < 9}
-              <span class="tile-peek-num mono" class:visible={altPeeking} aria-hidden="true">
-                {idx + 1}
-              </span>
-            {/if}
+          <span class="tile-icon tile-icon-dashed squircle">
+            <Plus size={22} strokeWidth={1.75} />
           </span>
-          <span class="tile-label">{fld.name}</span>
+          <span class="tile-label">添加</span>
         </button>
-      {/if}
-    {/each}
-
-    <button
-      type="button"
-      class="tile tile-add"
-      onclick={() =>
-        onAddShortcut(
-          store.data.settings.activeGroupId === 'all'
-            ? undefined
-            : store.data.settings.activeGroupId
-        )}
-    >
-      <span class="tile-icon tile-icon-dashed squircle">
-        <Plus size={22} strokeWidth={1.75} />
-      </span>
-      <span class="tile-label">添加</span>
-    </button>
+      </div>
+    {/key}
   </div>
 
   {#if kbPickKey !== null}
@@ -906,30 +960,72 @@
     border: 1px solid var(--card-border);
     box-shadow: var(--shadow-pill);
     pointer-events: none;
-    z-index: 0;
+    z-index: 2;
     opacity: 0;
   }
 
   .group-slider.animated {
-    transition: transform 240ms var(--ease-smooth),
-      width 240ms var(--ease-smooth),
-      opacity 160ms var(--ease-smooth);
+    transition: transform 380ms cubic-bezier(0.4, 0, 0.2, 1),
+      width 380ms cubic-bezier(0.4, 0, 0.2, 1),
+      opacity 180ms var(--ease-smooth);
+  }
+
+  .group-active-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: inherit;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0;
+  }
+
+  .group-active-layer.animated {
+    transition: clip-path 380ms cubic-bezier(0.4, 0, 0.2, 1),
+      opacity 180ms var(--ease-smooth);
+  }
+
+  .group-pill-mirror {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    padding: 0 13px;
+    border-radius: var(--r-pill);
+    border: 1px solid transparent;
+    color: var(--fg-active-pill);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .group-add-spacer {
+    width: 30px;
+    padding: 0;
   }
 
   :global(:root[data-theme='atmosphere']) .group-slider {
-    background: var(--glass-bg);
-    backdrop-filter: var(--glass-pill-blur);
-    -webkit-backdrop-filter: var(--glass-pill-blur);
+    background: oklch(1 0 0 / 0.96);
     border: var(--glass-border);
     box-shadow: var(--glass-pill-shadow);
   }
 
   :global(:root[data-wallpaper='on']) .group-slider {
-    background: var(--glass-bg);
+    background: oklch(1 0 0 / 0.96);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     border: var(--glass-border);
     box-shadow: var(--glass-pill-shadow);
+  }
+
+  :global(:root[data-theme='dark'][data-wallpaper='on']) .group-slider {
+    background: oklch(0.28 0.016 262 / 0.96);
   }
 
   :global(:root[data-wallpaper='on']) .group-bar {
@@ -945,7 +1041,7 @@
     border: 1px solid oklch(1 0 0 / 0.48);
   }
 
-  :global(:root[data-wallpaper='on']) .group-pill:not(.active) {
+  :global(:root[data-wallpaper='on']) .group-pill {
     color: var(--fg-on-wallpaper-sub);
     text-shadow: var(--wallpaper-text-shadow);
   }
@@ -968,7 +1064,10 @@
     color: var(--fg-secondary);
     font-size: 0.8125rem;
     font-weight: 500;
-    transition: color 200ms var(--ease-smooth),
+    line-height: 1;
+    text-align: center;
+    white-space: nowrap;
+    transition: color 180ms var(--ease-smooth),
       background-color 180ms var(--ease-smooth),
       transform 120ms var(--ease-smooth);
   }
@@ -980,10 +1079,6 @@
   .group-pill:not(.active):hover {
     background: var(--list-row-hover);
     color: var(--fg-primary);
-  }
-
-  .group-pill.active {
-    color: var(--fg-active-pill);
   }
 
   .group-pill.is-drop-group {
@@ -1006,13 +1101,45 @@
     color: var(--fg-primary);
   }
 
-  /* 桌面 6-8 列舒展网格，确保 SupportOps-Agent 不截断 */
+  /* 原地微景深切换：固定最小两行高度钉死顶部锚点，零横滑裁切空气墙 */
+  .tile-grid-stage {
+    width: 100%;
+    min-height: 280px;
+    padding: 6px 0 12px;
+  }
+
   .tile-grid {
     width: 100%;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
     justify-items: center;
+    align-content: start;
     gap: 18px 8px;
+    transform-origin: center 30%;
+  }
+
+  .tile-grid.is-micro-depth {
+    animation: group-micro-depth 380ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
+  }
+
+  @keyframes group-micro-depth {
+    from {
+      transform: scale(0.958);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tile-grid.is-micro-depth {
+      animation: none !important;
+    }
+
+    .group-slider.animated,
+    .group-active-layer.animated {
+      transition: none !important;
+    }
   }
 
   .tile {

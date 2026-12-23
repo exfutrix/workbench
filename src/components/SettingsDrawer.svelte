@@ -230,6 +230,7 @@
 {#if open}
   <div
     class="drawer-backdrop"
+    style:pointer-events={open ? 'auto' : 'none'}
     role="presentation"
     transition:fadeSoft={{ duration: 240 }}
     onclick={(e) => {

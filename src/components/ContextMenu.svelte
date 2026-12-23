@@ -35,6 +35,7 @@
 {#if open}
   <div
     class="ctx-backdrop"
+    style:pointer-events={open ? 'auto' : 'none'}
     role="presentation"
     onclick={onClose}
     oncontextmenu={(e) => {

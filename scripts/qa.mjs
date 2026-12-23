@@ -712,7 +712,7 @@ async function runDesktopFullMatrix(browser) {
 
   await page.locator('.group-pill', { hasText: '全部' }).click();
   await page.waitForTimeout(300);
-  const lastTile = page.locator('.tile:not(.tile-add)').last();
+  const lastTile = page.locator('.tile-grid:not([inert]) .tile:not(.tile-add)').last();
   await lastTile.click({ button: 'right' });
   await page.waitForSelector('.ctx-menu');
   await page.waitForTimeout(240);
@@ -822,6 +822,16 @@ async function runDesktopFullMatrix(browser) {
   } else {
     recordPass('1440/layer0-mixer-open');
   }
+  // Layer 0 声画联动细雨校验：开启雨夜营火后挂载 .wb-rain-canvas
+  await page.locator('[data-preset-id="rain-campfire"]').click();
+  await page.waitForSelector('.wb-rain-canvas', { timeout: 5000 });
+  const rainOnState = await page.locator('.wb-rain-canvas').getAttribute('data-rain-active');
+  if (rainOnState !== 'on') {
+    recordIssue('1440/layer0-rain-canvas-active', `期望 data-rain-active=on，实际=${rainOnState}`);
+  } else {
+    recordPass('1440/layer0-rain-canvas-active');
+  }
+
   // Layer 0 一键黄金场景预设微胶囊
   const presetCount = await page.locator('.mixer-preset-pill').count();
   const streamPreset = page.locator('[data-preset-id="mountain-stream"]');
@@ -952,6 +962,11 @@ async function runDesktopFullMatrix(browser) {
     recordIssue('1440/topbar-pinned-no-jump', JSON.stringify({ topbarBefore, topbarInFocus, topbarAfter }));
   } else {
     recordPass('1440/topbar-pinned-no-jump');
+  }
+  if ((await page.locator('.wb-rain-canvas').count()) !== 0) {
+    recordIssue('1440/layer0-rain-canvas-unmount', '退出专注态后 .wb-rain-canvas 应彻底卸载');
+  } else {
+    recordPass('1440/layer0-rain-canvas-unmount');
   }
   recordPass('1440/layer0-btn-and-esc');
 
@@ -1234,8 +1249,45 @@ async function runDesktopFullMatrix(browser) {
     recordPass('1440/view-attr-launcher');
   }
 
+  // 设置按钮全场景命中测试（elementFromPoint + 真实点击开合）
+  const verifySettingsHitAndOpen = async (tag) => {
+    const hit = await page.evaluate(() => {
+      const btn = document.querySelector('button[aria-label="打开偏好设置"]');
+      if (!btn) return { ok: false, reason: 'missing-btn' };
+      const r = btn.getBoundingClientRect();
+      const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const ok = Boolean(topEl && (topEl === btn || btn.contains(topEl)));
+      return {
+        ok,
+        hitTag: topEl?.tagName || 'NONE',
+        hitClass: topEl instanceof HTMLElement ? topEl.className : '',
+      };
+    });
+    if (!hit.ok) {
+      recordIssue(`${tag}-settings-hit`, JSON.stringify(hit));
+      return;
+    }
+    await page.click('button[aria-label="打开偏好设置"]');
+    await page.waitForSelector('.drawer', { timeout: 4000 });
+    await page.click('button[aria-label="关闭设置"]');
+    await page.waitForTimeout(80);
+    recordPass(`${tag}-settings-hit`);
+  };
+  await verifySettingsHitAndOpen('1440/launcher');
+  await page.locator('.view-tab', { hasText: '工作台' }).click();
+  await page.waitForSelector('.bento');
+  await verifySettingsHitAndOpen('1440/workspace-immediate');
+  await page.waitForTimeout(320);
+  await verifySettingsHitAndOpen('1440/workspace-settled');
+  await page.keyboard.press('z');
+  await page.waitForSelector('.focus-input');
+  await verifySettingsHitAndOpen('1440/focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.tile-grid');
+  await page.waitForTimeout(160);
+
   // + 添加快捷方式弹窗 -> 展开更多选项 -> 切换图标模式
-  await page.click('.tile-add');
+  await page.click('.tile-grid:not([inert]) .tile-add');
   await page.waitForSelector('#shortcut-modal-title');
   await page.waitForTimeout(280);
   await page.click('.more-toggle');
@@ -1367,7 +1419,7 @@ async function runLaptop1280Matrix(browser) {
   await page.waitForTimeout(350);
 
   // 重点：1280x720 下展开「更多选项」，校验底栏取消/添加完全在视口内
-  await page.click('.tile-add');
+  await page.click('.tile-grid:not([inert]) .tile-add');
   await page.waitForSelector('#shortcut-modal-title');
   await page.waitForTimeout(280);
   await page.click('.more-toggle');
@@ -1433,7 +1485,7 @@ async function runMobile390Matrix(browser) {
   await page.waitForSelector('.tile-grid');
   await page.waitForTimeout(350);
 
-  await page.click('.tile-add');
+  await page.click('.tile-grid:not([inert]) .tile-add');
   await page.waitForSelector('#shortcut-modal-title');
   await page.waitForTimeout(280);
   await page.click('.more-toggle');
