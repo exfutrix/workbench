@@ -26,7 +26,21 @@
     var focusMode = false;
     var wallpaperEnabled = false;
     var wallpaperIsLight = false;
+    var wallpaperPolarity = null;
+    var wallpaperHue = null;
+    var wallpaperChroma = null;
+    var wallpaperClockLuma = null;
+    var wallpaperScrimAlpha = 0;
     var wallpaperAccent = null;
+    var clockScale = 1;
+    var greetingScale = 1;
+    var dockRadius = 13;
+    var fontFamily = 'sans';
+    var customFontFamily = '';
+    var fontWeight = 300;
+    var textShadowAlpha = 0.263;
+    var tabTitle = '';
+    var wpFadeMs = 280;
 
     var raw = localStorage.getItem('workbench_appearance_v3');
     if (raw) {
@@ -43,8 +57,50 @@
         if (parsed.focusMode === true) focusMode = true;
         if (parsed.wallpaperEnabled === true) wallpaperEnabled = true;
         if (parsed.wallpaperIsLight === true) wallpaperIsLight = true;
+        if (parsed.wallpaperPolarity === 'light' || parsed.wallpaperPolarity === 'dark') {
+          wallpaperPolarity = parsed.wallpaperPolarity;
+        }
+        if (typeof parsed.wallpaperHue === 'number' && isFinite(parsed.wallpaperHue)) {
+          wallpaperHue = Math.round((((parsed.wallpaperHue % 360) + 360) % 360) * 10) / 10;
+        }
+        if (typeof parsed.wallpaperChroma === 'number' && isFinite(parsed.wallpaperChroma)) {
+          wallpaperChroma = Math.max(0.04, Math.min(0.11, parsed.wallpaperChroma));
+        }
+        if (typeof parsed.wallpaperClockLuma === 'number' && isFinite(parsed.wallpaperClockLuma)) {
+          wallpaperClockLuma = Math.max(0, Math.min(1, parsed.wallpaperClockLuma));
+        }
+        if (typeof parsed.wallpaperScrimAlpha === 'number' && isFinite(parsed.wallpaperScrimAlpha)) {
+          wallpaperScrimAlpha = Math.max(0, Math.min(0.26, parsed.wallpaperScrimAlpha));
+        }
         if (typeof parsed.wallpaperAccent === 'string' && OKLCH_RE.test(parsed.wallpaperAccent)) {
           wallpaperAccent = parsed.wallpaperAccent;
+        }
+        if (typeof parsed.clockScale === 'number' && isFinite(parsed.clockScale)) {
+          clockScale = Math.max(0.75, Math.min(1.4, parsed.clockScale));
+        }
+        if (typeof parsed.greetingScale === 'number' && isFinite(parsed.greetingScale)) {
+          greetingScale = Math.max(0.75, Math.min(1.4, parsed.greetingScale));
+        }
+        if (typeof parsed.dockRadius === 'number' && isFinite(parsed.dockRadius)) {
+          dockRadius = Math.max(6, Math.min(24, Math.round(parsed.dockRadius)));
+        }
+        if (parsed.fontFamily === 'serif' || parsed.fontFamily === 'mono' || parsed.fontFamily === 'custom') {
+          fontFamily = parsed.fontFamily;
+        }
+        if (typeof parsed.customFontFamily === 'string') {
+          customFontFamily = parsed.customFontFamily.replace(/[{}<>;:"'`\\]/g, '').trim().slice(0, 60);
+        }
+        if (parsed.fontWeight === 200 || parsed.fontWeight === 300 || parsed.fontWeight === 400 || parsed.fontWeight === 500) {
+          fontWeight = parsed.fontWeight;
+        }
+        if (typeof parsed.textShadowAlpha === 'number' && isFinite(parsed.textShadowAlpha)) {
+          textShadowAlpha = Math.max(0, Math.min(0.75, parsed.textShadowAlpha));
+        }
+        if (typeof parsed.tabTitle === 'string') {
+          tabTitle = parsed.tabTitle.trim().slice(0, 40);
+        }
+        if (typeof parsed.wpFadeMs === 'number' && isFinite(parsed.wpFadeMs)) {
+          wpFadeMs = Math.max(0, Math.min(800, Math.round(parsed.wpFadeMs)));
         }
       }
     } else {
@@ -66,17 +122,42 @@
     root.setAttribute('data-icon-size', iconSize);
     root.setAttribute('data-icon-style', iconStyle);
     root.setAttribute('data-view', activeView);
+    var heroFontCss = 'var(--font-display)';
+    if (fontFamily === 'serif') heroFontCss = 'var(--font-serif)';
+    else if (fontFamily === 'mono') heroFontCss = 'var(--font-mono)';
+    else if (fontFamily === 'custom' && customFontFamily) heroFontCss = "'" + customFontFamily + "', var(--font-display)";
+    root.style.setProperty('--clock-scale', String(clockScale));
+    root.style.setProperty('--greeting-scale', String(greetingScale));
+    root.style.setProperty('--dock-radius', dockRadius + 'px');
+    root.style.setProperty('--hero-font-family', heroFontCss);
+    root.style.setProperty('--hero-font-weight', String(fontWeight));
+    root.style.setProperty('--hero-text-shadow-alpha', String(textShadowAlpha));
+    root.style.setProperty('--wp-fade-ms', wpFadeMs + 'ms');
+    if (isNewtab && tabTitle) {
+      document.title = tabTitle;
+    }
     if (focusMode) {
       root.setAttribute('data-focus-mode', 'on');
     } else {
       root.removeAttribute('data-focus-mode');
     }
     if (applyWallpaper) {
+      var effTone = wallpaperPolarity || (wallpaperIsLight ? 'light' : 'dark');
       root.setAttribute('data-wallpaper', 'on');
-      root.setAttribute('data-wallpaper-tone', wallpaperIsLight ? 'light' : 'dark');
+      root.setAttribute('data-wallpaper-tone', effTone);
+      if (wallpaperHue !== null) root.style.setProperty('--wp-hue', String(wallpaperHue));
+      if (wallpaperChroma !== null) root.style.setProperty('--wp-chroma', wallpaperChroma.toFixed(3));
+      if (wallpaperClockLuma !== null) root.style.setProperty('--wp-clock-luma', wallpaperClockLuma.toFixed(3));
+      root.style.setProperty('--wp-scrim-alpha', wallpaperScrimAlpha > 0 ? wallpaperScrimAlpha.toFixed(3) : '0');
+      if ((wallpaperClockLuma !== null && wallpaperClockLuma > 0.68) || wallpaperScrimAlpha >= 0.18) {
+        root.setAttribute('data-wallpaper-guard', 'on');
+      } else {
+        root.removeAttribute('data-wallpaper-guard');
+      }
     } else {
       root.removeAttribute('data-wallpaper');
       root.removeAttribute('data-wallpaper-tone');
+      root.removeAttribute('data-wallpaper-guard');
     }
     if (applyWallpaper && wallpaperAccent) {
       var m = wallpaperAccent.match(OKLCH_RE);

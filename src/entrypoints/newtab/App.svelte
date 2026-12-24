@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { popSoft } from '$lib/motion';
+  import { spatial } from '$lib/state/spatial.svelte';
   import { SYNC_IDLE_FLAG_KEY } from '$lib/storage';
   import { store } from '$lib/store.svelte';
   import type {
@@ -13,7 +14,7 @@
   } from '$lib/types';
   import TopBar from '../../components/TopBar.svelte';
   import HeroHeader from '../../components/HeroHeader.svelte';
-  import DockBar from '../../components/DockBar.svelte';
+  import type DockBarType from '../../components/DockBar.svelte';
   import type LaunchpadOverlayType from '../../components/LaunchpadOverlay.svelte';
   import type FocusLayerType from '../../components/FocusLayer.svelte';
   import type WorkspaceBentoType from '../../components/WorkspaceBento.svelte';
@@ -29,6 +30,7 @@
   import type { SettingsTabId } from '../../components/SettingsDrawer.svelte';
 
   // 首屏非必需重组件全部动态懒加载，确保 MV3 newtab 首屏稳压 <= 72 KB gz
+  let DockBarComp = $state<typeof DockBarType | null>(null);
   let LaunchpadOverlayComp = $state<typeof LaunchpadOverlayType | null>(null);
   let FocusLayerComp = $state<typeof FocusLayerType | null>(null);
   let WorkspaceBentoComp = $state<typeof WorkspaceBentoType | null>(null);
@@ -42,6 +44,11 @@
   let ContextMenuComp = $state<typeof ContextMenuType | null>(null);
   let SettingsDrawerComp = $state<typeof SettingsDrawerType | null>(null);
 
+  const ensureDockBar = () => {
+    if (!DockBarComp) {
+      void import('../../components/DockBar.svelte').then((m) => (DockBarComp = m.default));
+    }
+  };
   const ensureLaunchpad = () => {
     if (!LaunchpadOverlayComp) {
       void import('../../components/LaunchpadOverlay.svelte').then(
@@ -121,9 +128,8 @@
     }
   };
 
-  let paletteOpen = $state(false);
-  let paletteInitialQuery = $state('');
   let launchpadOpen = $state(false);
+  let imeComposing = false;
   let heroRef = $state<HeroHeader | null>(null);
   let settingsOpen = $state(false);
   let settingsInitialTab = $state<SettingsTabId>('appearance');
@@ -180,6 +186,10 @@
     const mode = store.data.settings.focusMode
       ? 'focus'
       : store.data.settings.activeView;
+    spatial.syncFromStore(
+      store.data.settings.activeView,
+      store.data.settings.focusMode
+    );
     if (lastObservedMode === null) {
       lastObservedMode = mode;
       return;
@@ -190,6 +200,9 @@
     }
   });
 
+  $effect(() => {
+    if (store.data.settings.showDockShortcuts) ensureDockBar();
+  });
   $effect(() => {
     if (launchpadOpen) ensureLaunchpad();
   });
@@ -203,7 +216,7 @@
     else if (store.data.settings.activeView === 'workspace') ensureWorkspaceBento();
   });
   $effect(() => {
-    if (paletteOpen) ensureCommandPalette();
+    if (spatial.paletteOpen) ensureCommandPalette();
   });
   $effect(() => {
     if (shortcutModalOpen) ensureShortcutModal();
@@ -233,11 +246,9 @@
   onMount(() => {
     void store.init();
 
-    // 空闲时静默预取 Launchpad、工作台、专注态与设置抽屉，确保交互零竞态
+    // 空闲时仅预取启动页轻量浮层，严格按需加载专注态与第二屏仪表盘（零首屏网络请求）
     const prefetchViews = () => {
       ensureLaunchpad();
-      ensureWorkspaceBento();
-      ensureFocusLayer();
       ensureSettingsDrawer();
     };
     if (typeof requestIdleCallback === 'function') {
@@ -316,18 +327,17 @@
 
   function openPalette(initial = '') {
     ctxState.open = false;
-    paletteInitialQuery = initial;
-    paletteOpen = true;
+    ensureCommandPalette();
+    spatial.openPalette(initial);
   }
 
   function closePalette() {
-    paletteOpen = false;
-    paletteInitialQuery = '';
+    spatial.closePalette();
   }
 
   function isModalOverlayOpen(): boolean {
     return (
-      paletteOpen ||
+      spatial.paletteOpen ||
       settingsOpen ||
       milestoneOpen ||
       shortcutModalOpen ||
@@ -361,8 +371,59 @@
       shortcutModalOpen = true;
       return;
     }
+    if (commandId === 'cmd-toggle-dock') {
+      const next = !store.data.settings.showDockShortcuts;
+      if (next) ensureDockBar();
+      store.setShowDockShortcuts(next);
+      store.showToast(next ? '已显示桌面快捷方式 (D)' : '已隐藏桌面快捷方式 (D)');
+      return;
+    }
     if (commandId === 'cmd-focus') {
-      store.toggleFocusMode();
+      ensureFocusLayer();
+      spatial.toggleFocus();
+      return;
+    }
+    if (commandId.startsWith('cmd-focus-run:')) {
+      const mins = Math.max(1, Math.min(180, Number(commandId.slice('cmd-focus-run:'.length)) || 25));
+      ensureFocusLayer();
+      spatial.enterFocus({ minutes: mins, autoStart: true, wakeAudio: true });
+      store.showToast(`已开启 ${mins} 分钟专注`);
+      return;
+    }
+    if (commandId.startsWith('cmd-mix:')) {
+      const [, soundIdRaw, pctRaw] = commandId.split(':');
+      const soundId = soundIdRaw as import('$lib/types').SoundId;
+      const pct = Math.max(0, Math.min(100, Number(pctRaw) || 0));
+      const vol = pct / 100;
+      store.setAmbientTrack(soundId, vol);
+      void import('$lib/ambientAudio').then(async (mod) => {
+        const ok = await mod.setTrackVolume(soundId, vol);
+        spatial.audioPlaying = mod.isAudioPlaying();
+        spatial.dispatchAudioCommand({ action: 'mix', trackId: soundId, volume: vol });
+        if (ok || vol === 0) {
+          store.showToast(`音轨已调至 ${pct}%`);
+        } else {
+          store.showToast('当前环境无法播放音频素材');
+        }
+      });
+      return;
+    }
+    if (commandId === 'cmd-mute') {
+      store.setAmbientMuted(true);
+      spatial.audioPlaying = false;
+      spatial.dispatchAudioCommand({ action: 'mute' });
+      void import('$lib/ambientAudio').then((mod) => mod.pauseAll());
+      store.showToast('环境音景已静音');
+      return;
+    }
+    if (commandId.startsWith('cmd-ws:')) {
+      const groupId = commandId.slice('cmd-ws:'.length);
+      store.setActiveGroup(groupId);
+      const grpName =
+        groupId === 'all'
+          ? '全部'
+          : store.data.groups.find((g) => g.id === groupId)?.name || groupId;
+      store.showToast(`已切换工作区分组：${grpName}`);
       return;
     }
     if (commandId === 'cmd-view-launcher') {
@@ -407,80 +468,112 @@
     return store.data.settings.activeView === 'launcher' && !store.data.settings.focusMode;
   }
 
+  function hasScrollableAncestor(target: EventTarget | null, deltaY: number): boolean {
+    let el = target instanceof HTMLElement ? target : null;
+    while (el && el !== document.body && el !== document.documentElement) {
+      const style = getComputedStyle(el);
+      const overflowY = style.overflowY;
+      if (
+        (overflowY === 'auto' || overflowY === 'scroll') &&
+        el.scrollHeight > el.clientHeight + 2
+      ) {
+        if (deltaY > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 2) {
+          return true;
+        }
+        if (deltaY < 0 && el.scrollTop > 1) {
+          return true;
+        }
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  function handleGlobalWheel(e: WheelEvent) {
+    if (isOverlayOpen()) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (hasScrollableAncestor(e.target, e.deltaY)) return;
+    const scrollTop =
+      typeof window !== 'undefined'
+        ? window.scrollY || document.documentElement.scrollTop || 0
+        : 0;
+    const switched = spatial.handleWheel(e.deltaY, scrollTop, {
+      overlayOpen: isOverlayOpen(),
+    });
+    if (switched === 'dashboard') {
+      ensureWorkspaceBento();
+    }
+  }
+
   function handleGlobalKeydown(e: KeyboardEvent) {
-    // Ctrl/Cmd + K：启动页原地聚焦搜索框；工作台唤起 Spotlight 浮层
+    // 严格守卫中文输入法组合态：防止误触 Ctrl/Cmd+K、/、Esc 与直接打字
+    if (e.isComposing || e.keyCode === 229 || imeComposing) return;
+
+    // Ctrl/Cmd + K：全局正交神经中枢命令面板（不打断专注计时/细雨/混音）
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      if (paletteOpen) {
+      if (spatial.paletteOpen) {
         closePalette();
-      } else if (isLauncherVisible() && !isModalOverlayOpen()) {
-        ctxState.open = false;
-        launchpadOpen = false;
-        heroRef?.toggleSearchFocus();
-      } else if (!isOverlayOpen()) {
+      } else if (!isModalOverlayOpen()) {
         openPalette('');
       }
       return;
     }
 
-    // Escape：优先关闭最顶层弹窗 / 面板 / 右键菜单 / 专注态
-    if (e.isComposing || e.keyCode === 229) return;
+    // Escape：通过空间状态机逐层安全回退（命令面板 → 顶层浮层 → 专注/仪表盘 → 玄关态）
     if (e.key === 'Escape') {
-      if (ctxState.open) {
-        ctxState.open = false;
-        return;
-      }
-      if (paletteOpen) {
-        closePalette();
-        return;
-      }
-      if (confirmState.open) {
-        confirmState.open = false;
-        return;
-      }
-      if (shortcutModalOpen) {
-        shortcutModalOpen = false;
-        return;
-      }
-      if (milestoneOpen) {
-        milestoneOpen = false;
-        return;
-      }
-      if (groupModalOpen) {
-        groupModalOpen = false;
-        return;
-      }
-      if (openFolderId !== null) {
-        openFolderId = null;
-        return;
-      }
-      if (store.syncConflict !== null) {
-        store.syncConflict = null;
-        return;
-      }
-      if (settingsOpen) {
-        settingsOpen = false;
-        return;
-      }
-      if (launchpadOpen) {
-        launchpadOpen = false;
-        return;
-      }
-      if (isLauncherVisible() && heroRef?.isSearchOpen()) {
-        heroRef.closeSearch();
-        return;
-      }
-      if (store.data.settings.focusMode) {
+      spatial.unwind(() => {
+        if (ctxState.open) {
+          ctxState.open = false;
+          return true;
+        }
+        if (confirmState.open) {
+          confirmState.open = false;
+          return true;
+        }
+        if (shortcutModalOpen) {
+          shortcutModalOpen = false;
+          return true;
+        }
+        if (milestoneOpen) {
+          milestoneOpen = false;
+          return true;
+        }
+        if (groupModalOpen) {
+          groupModalOpen = false;
+          return true;
+        }
+        if (openFolderId !== null) {
+          openFolderId = null;
+          return true;
+        }
+        if (store.syncConflict !== null) {
+          store.syncConflict = null;
+          return true;
+        }
+        if (settingsOpen) {
+          settingsOpen = false;
+          return true;
+        }
+        if (launchpadOpen) {
+          launchpadOpen = false;
+          return true;
+        }
+        if (isLauncherVisible() && heroRef?.isSearchOpen()) {
+          heroRef.closeSearch();
+          return true;
+        }
         if (
+          spatial.layer === 'focus' &&
           document.activeElement instanceof HTMLElement &&
           document.activeElement.id === 'wb-daily-focus'
         ) {
           document.activeElement.blur();
-          return;
+          return true;
         }
-        store.toggleFocusMode(false);
-        return;
-      }
+        return false;
+      });
+      return;
     }
 
     // 输入态或弹窗打开时不劫持普通键
@@ -523,6 +616,22 @@
       } else {
         openPalette('');
       }
+      return;
+    }
+
+    // D 在启动页一键显示 / 隐藏底部桌面快捷方式（默认隐藏，保持纯净玄关）
+    if (
+      e.key.toLowerCase() === 'd' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      isLauncherVisible()
+    ) {
+      e.preventDefault();
+      const next = !store.data.settings.showDockShortcuts;
+      if (next) ensureDockBar();
+      store.setShowDockShortcuts(next);
+      store.showToast(next ? '已显示桌面快捷方式 (D)' : '已隐藏桌面快捷方式 (D)');
       return;
     }
 
@@ -571,7 +680,16 @@
   }
 </script>
 
-<svelte:window onkeydown={handleGlobalKeydown} />
+<svelte:window
+  onkeydown={handleGlobalKeydown}
+  onwheel={handleGlobalWheel}
+  oncompositionstart={() => {
+    imeComposing = true;
+  }}
+  oncompositionend={() => {
+    imeComposing = false;
+  }}
+/>
 
 <!-- 轻量内联 SVG 光学折射滤镜（渐进增强：仅用于有壁纸态的小面积 pill 元素） -->
 <svg
@@ -617,15 +735,22 @@
       alt=""
       decoding="async"
       style:--wp-blur={`${store.data.settings.wallpaper.blur}px`}
+      style:--wp-brightness={((store.data.settings.wallpaper.brightness ?? 100) / 100).toFixed(2)}
       style:--wp-scale={store.data.settings.wallpaper.blur > 0
-        ? (1 + store.data.settings.wallpaper.blur * 0.006).toFixed(3)
+        ? (1 + store.data.settings.wallpaper.blur * 0.005).toFixed(3)
         : '1'}
     />
     <div
       class="wb-wallpaper-scrim"
       style:--wp-dim={(store.data.settings.wallpaper.dim / 100).toFixed(3)}
     ></div>
+    {#if store.data.settings.wallpaper.texture && store.data.settings.wallpaper.texture !== 'none'}
+      <div class="wb-wallpaper-texture" data-texture={store.data.settings.wallpaper.texture}></div>
+    {/if}
   </div>
+  {#if currentMode === 'launcher' && store.data.settings.wallpaper.source === 'daily' && store.data.settings.wallpaper.dailyPhotoCredit}
+    <span class="wp-credit">图片来自 {store.data.settings.wallpaper.dailyPhotoCredit}</span>
+  {/if}
 {/if}
 
 <!-- 独立视口固定控制层：启动页位于右下角半隐形纯线框，工作台与专注态位于右上角 -->
@@ -671,15 +796,13 @@
         <FocusLayerComp shortcutsDisabled={isOverlayOpen()} />
       </div>
     {:else}
-      <!-- visionOS 原地微景深切换：零横滑空气墙、零空屏帧、零父级 opacity 闪透 -->
+      <!-- visionOS 原地微景深切换：仪表盘严格按需挂载，确保 Layer 0 零后台网络请求 -->
       <div class="view-stage">
-        {#if WorkspaceBentoComp}
+        {#if currentMode === 'workspace' && WorkspaceBentoComp}
           <section
             class="view-pane is-workspace-pane"
-            class:is-hidden={currentMode !== 'workspace'}
             data-motion={hasSwitchedView ? 'enter' : 'idle'}
             aria-label="工作台"
-            aria-hidden={currentMode !== 'workspace'}
           >
             <WorkspaceBentoComp onEditMilestone={() => (milestoneOpen = true)} />
           </section>
@@ -711,9 +834,9 @@
   </main>
 </div>
 
-<!-- 底部无底托悬浮常用快捷图标列（脱离带 transform 的视图容器，固定视口底部） -->
-{#if currentMode === 'launcher'}
-  <DockBar
+<!-- 底部无底托悬浮常用快捷图标列（默认隐藏，按 D 键或设置按需懒加载唤出） -->
+{#if currentMode === 'launcher' && store.data.settings.showDockShortcuts && DockBarComp}
+  <DockBarComp
     onEditShortcut={(item) => {
       editingShortcut = item;
       shortcutDefaultGroup = item.groupId;
@@ -786,8 +909,8 @@
 <!-- Layer 3：Spotlight 浮层（按需懒加载） -->
 {#if CommandPaletteComp}
   <CommandPaletteComp
-    open={paletteOpen}
-    initialQuery={paletteInitialQuery}
+    open={spatial.paletteOpen}
+    initialQuery={spatial.paletteInitialQuery}
     onClose={closePalette}
     onRunCommand={handleRunCommand}
   />
@@ -948,8 +1071,8 @@
   .is-launcher-pane {
     min-height: calc(100dvh - 56px);
     justify-content: center;
-    padding-top: clamp(24px, 5.5vh, 64px);
-    padding-bottom: clamp(118px, 16vh, 176px);
+    padding-top: clamp(20px, 4.5vh, 52px);
+    padding-bottom: clamp(64px, 10vh, 110px);
   }
 
   @media (max-height: 760px) {

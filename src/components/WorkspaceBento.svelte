@@ -15,9 +15,15 @@
   import X from 'lucide-svelte/icons/x';
   import AppBrandIcon from './AppBrandIcon.svelte';
   import {
+    fetchFeedBriefing,
     fetchGithub14DayActivity,
     isLocalServiceUrl,
     probeLocalServices,
+    readCachedFeedBriefing,
+    readCachedGithubActivity,
+    readCachedServiceHealth,
+    requestFeedOriginPermission,
+    type FeedBriefing,
     type GithubActivitySummary,
     type ServiceHealth,
   } from '$lib/liveData';
@@ -74,11 +80,25 @@
   let doneCount = $derived(store.data.todos.filter((t) => t.done).length);
   let hasScratchpadText = $derived(scratchpadDraft.trim().length > 0);
 
-  // 活数据状态：本地服务探测 + GitHub 14 天活跃微热力条
-  let serviceHealth = $state<Record<string, ServiceHealth>>({});
+  // 活数据状态（SWR 缓存瞬显 + 后台静默刷新）：本地服务探测 + GitHub 14 天热力 + 编辑风 RSS 简报
+  let serviceTab = $state<'services' | 'briefing'>('services');
+  let serviceHealth = $state<Record<string, ServiceHealth>>(readCachedServiceHealth());
   let probingServices = $state(false);
-  let githubActivity = $state<GithubActivitySummary | null>(null);
+  let githubActivity = $state<GithubActivitySummary | null>(
+    store.data.settings.githubUsername
+      ? readCachedGithubActivity(store.data.settings.githubUsername)
+      : null
+  );
+  let feedBriefing = $state<FeedBriefing | null>(
+    store.data.settings.rssFeedUrl
+      ? readCachedFeedBriefing(store.data.settings.rssFeedUrl)
+      : null
+  );
+  let feedNeedsPermission = $state(false);
+  let feedError = $state('');
+  let feedLoading = $state(false);
   let probeController: AbortController | null = null;
+  let feedController: AbortController | null = null;
 
   let projectLinks = $derived(
     store.data.shortcuts
@@ -144,7 +164,7 @@
       return;
     }
     if (lastGithubUser.toLowerCase() !== username.toLowerCase()) {
-      githubActivity = null;
+      githubActivity = readCachedGithubActivity(username);
       lastGithubUser = username;
     }
     const ctrl = new AbortController();
@@ -155,6 +175,50 @@
     });
     return () => {
       ctrl.abort();
+    };
+  });
+
+  async function runFeedFetch(feedUrl: string) {
+    feedController?.abort();
+    const clean = feedUrl.trim();
+    if (!clean) {
+      feedBriefing = null;
+      feedNeedsPermission = false;
+      feedError = '';
+      feedLoading = false;
+      return;
+    }
+    feedBriefing = readCachedFeedBriefing(clean) ?? feedBriefing;
+    const ctrl = new AbortController();
+    feedController = ctrl;
+    feedLoading = true;
+    feedError = '';
+    try {
+      const res = await fetchFeedBriefing(clean, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      feedNeedsPermission = Boolean(res.needsPermission);
+      feedError = res.error || '';
+      if (res.briefing) feedBriefing = res.briefing;
+    } finally {
+      if (!ctrl.signal.aborted) feedLoading = false;
+    }
+  }
+
+  async function handleAuthorizeFeed() {
+    const feedUrl = (store.data.settings.rssFeedUrl || '').trim();
+    if (!feedUrl) return;
+    const ok = await requestFeedOriginPermission(feedUrl);
+    if (ok) {
+      feedNeedsPermission = false;
+      await runFeedFetch(feedUrl);
+    }
+  }
+
+  $effect(() => {
+    const feedUrl = (store.data.settings.rssFeedUrl || '').trim();
+    void runFeedFetch(feedUrl);
+    return () => {
+      feedController?.abort();
     };
   });
 
@@ -348,7 +412,7 @@
 <section class="bento" aria-label="个人工作台">
   <!-- 左栏：项目里程碑（情绪主卡）+ 项目与服务快切（2 列磁贴） -->
   <div class="bento-col bento-col-left">
-    <article class="card card-milestone">
+    <article class="card card-milestone" style:--stagger="0ms">
       <div class="card-head compact-head">
         <div class="card-title-row">
           <Flag size={13} strokeWidth={1.85} />
@@ -405,15 +469,36 @@
       {/if}
     </article>
 
-    <article class="card card-services">
+    <article class="card card-services" style:--stagger="40ms">
       <div class="card-head compact-head">
         <div class="card-title-row">
           <Server size={13} strokeWidth={1.85} />
-          <h2>项目与服务快切</h2>
+          <h2>{serviceTab === 'services' ? '项目与服务快切' : '编辑简报'}</h2>
         </div>
         <div class="head-actions">
-          <span class="count-pill mono">{projectLinks.length}</span>
-          {#if localServiceTargets.length > 0}
+          <div class="editorial-switch" role="tablist" aria-label="服务与简报切换">
+            <button
+              type="button"
+              role="tab"
+              class="editorial-tab"
+              class:active={serviceTab === 'services'}
+              aria-selected={serviceTab === 'services'}
+              onclick={() => (serviceTab = 'services')}
+            >
+              服务
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="editorial-tab"
+              class:active={serviceTab === 'briefing'}
+              aria-selected={serviceTab === 'briefing'}
+              onclick={() => (serviceTab = 'briefing')}
+            >
+              简报
+            </button>
+          </div>
+          {#if serviceTab === 'services' && localServiceTargets.length > 0}
             <button
               type="button"
               class="mini-icon-btn service-refresh-btn"
@@ -424,11 +509,65 @@
             >
               <RefreshCw size={12} strokeWidth={1.9} />
             </button>
+          {:else if serviceTab === 'briefing' && store.data.settings.rssFeedUrl}
+            <button
+              type="button"
+              class="mini-icon-btn service-refresh-btn"
+              class:is-spinning={feedLoading}
+              aria-label="刷新简报"
+              title="刷新简报"
+              onclick={() => void runFeedFetch(store.data.settings.rssFeedUrl || '')}
+            >
+              <RefreshCw size={12} strokeWidth={1.9} />
+            </button>
           {/if}
         </div>
       </div>
 
-      <div class="service-grid">
+      {#if serviceTab === 'briefing'}
+        <div class="briefing-list" aria-label="RSS 订阅简报">
+          {#if !store.data.settings.rssFeedUrl}
+            <p class="empty-hint">
+              尚未配置订阅源，可在设置「通用 → 订阅简报」填入 RSS / Atom 地址。
+            </p>
+          {:else if feedNeedsPermission}
+            <div class="empty-state">
+              <span class="empty-state-text">需要按需授权该订阅源域名访问权限</span>
+              <button
+                type="button"
+                class="mini-action-btn empty-state-btn"
+                onclick={() => void handleAuthorizeFeed()}
+              >
+                <span>授权读取简报</span>
+              </button>
+            </div>
+          {:else if feedBriefing && feedBriefing.items.length > 0}
+            <ul class="briefing-ul">
+              {#each feedBriefing.items as entry (entry.link)}
+                <li class="briefing-item">
+                  <button
+                    type="button"
+                    class="briefing-link"
+                    onclick={() => store.openUrl(entry.link, { newTab: true })}
+                  >
+                    <span class="briefing-title">{entry.title}</span>
+                    <span class="briefing-meta mono">
+                      {entry.publishedAt || entry.source}
+                    </span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {:else if feedLoading}
+            <p class="empty-hint mono">正在静默更新简报...</p>
+          {:else}
+            <p class="empty-hint">
+              {feedError || '暂无可读条目，稍后将自动重试。'}
+            </p>
+          {/if}
+        </div>
+      {:else}
+        <div class="service-grid">
         {#each projectLinks as item (item.id)}
           <div class="service-tile" class:has-alt={Boolean(item.altUrl)}>
             {#if localServiceIdSet.has(item.id)}
@@ -487,13 +626,14 @@
             {/if}
           </div>
         {/each}
-      </div>
+        </div>
+      {/if}
     </article>
   </div>
 
   <!-- 中栏：今日重点待办 + 随手草稿纸 Scratchpad -->
   <div class="bento-col bento-col-center">
-    <article class="card card-todos">
+    <article class="card card-todos" style:--stagger="80ms">
       <div class="card-head">
         <div class="card-title-row">
           <h2>今日重点待办</h2>
@@ -593,7 +733,7 @@
       </ul>
     </article>
 
-    <article class="card card-scratchpad">
+    <article class="card card-scratchpad" style:--stagger="120ms">
       <div class="card-head compact-head">
         <div class="card-title-row">
           <FileText size={13} strokeWidth={1.85} />
@@ -643,7 +783,7 @@
 
   <!-- 右栏：整列高频命令与 Prompt 片段库 -->
   <div class="bento-col bento-col-right">
-    <article class="card card-snippets">
+    <article class="card card-snippets" style:--stagger="160ms">
       <div class="card-head compact-head">
         <div class="card-title-row">
           <Terminal size={13} strokeWidth={1.85} />
@@ -829,58 +969,53 @@
     min-width: 0;
   }
 
-  /* 冰川光学：统一液态玻璃层（315° 定向高光 + 双层物理投影） */
+  /* 编辑风去卡片化统一玻璃层（共享 --glass-surface + 1px 极细分割线 + 40ms GPU 交错浮现） */
   .card {
     display: flex;
     flex-direction: column;
-    background: var(--glass-bg);
+    background: var(--glass-surface, var(--glass-bg));
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
-    border: var(--glass-border);
-    border-radius: 22px;
-    box-shadow: var(--glass-shadow);
+    border: 1px solid var(--glass-border-color, var(--border-hairline));
+    border-radius: 16px;
+    box-shadow: var(--glass-specular), 0 12px 32px -16px rgba(15, 23, 42, 0.14);
     padding: 18px 20px;
     min-width: 0;
     overflow: hidden;
+    animation: editorial-rise 340ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger, 0ms) backwards;
+  }
+
+  @keyframes editorial-rise {
+    from {
+      transform: translate3d(0, 18px, 0);
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+    }
   }
 
   :global(:root[data-theme='dark']) .card {
-    background: oklch(0.20 0.015 265 / 0.62);
+    background: var(--glass-surface, oklch(0.20 0.015 265 / 0.62));
     backdrop-filter: blur(24px) saturate(1.35);
     -webkit-backdrop-filter: blur(24px) saturate(1.35);
-    border-color: oklch(1 0 0 / 0.10);
+    border-color: rgba(255, 255, 255, 0.08);
     box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.10),
-      0 16px 38px -12px rgba(0, 0, 0, 0.50);
+      inset 0 1px 0 oklch(1 0 0 / 0.08),
+      0 16px 38px -14px rgba(0, 0, 0, 0.48);
   }
 
   :global(:root[data-theme='dark'][data-wallpaper='on']) .card {
-    background: var(--glass-bg);
+    background: var(--glass-surface, var(--glass-bg));
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
-    border: var(--glass-border);
+    border-color: var(--glass-border-color, rgba(255, 255, 255, 0.08));
     box-shadow: var(--glass-shadow);
   }
 
-  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .card-milestone {
-    background: linear-gradient(
-      135deg,
-      oklch(1 0 0 / 0.48) 0%,
-      oklch(0.97 0.018 228 / 0.34) 55%,
-      oklch(0.96 0.020 245 / 0.38) 100%
-    );
-    border: var(--glass-border);
-    box-shadow: var(--glass-shadow);
-  }
-
+  :global(:root[data-wallpaper='on']:not([data-theme='dark'])) .card-milestone,
   :global(:root[data-theme='dark'][data-wallpaper='on']) .card-milestone {
-    background: linear-gradient(
-      142deg,
-      oklch(0.22 0.042 244 / 0.46) 0%,
-      oklch(0.16 0.022 260 / 0.42) 56%,
-      oklch(0.20 0.036 286 / 0.46) 100%
-    );
-    border: var(--glass-border);
+    background: var(--glass-surface, var(--glass-bg));
+    border-color: var(--glass-border-color, rgba(255, 255, 255, 0.08));
     box-shadow: var(--glass-shadow);
   }
 
@@ -919,84 +1054,119 @@
     border-color: oklch(1 0 0 / 0.78);
   }
 
-  /* 左上情绪主卡：折射棱镜玻璃（靠光感通透度而非重色块立锚） */
+  /* 左上里程碑：去卡片化编辑风统一玻璃层 + 等宽大字阶 */
   .card-milestone {
     flex: 0 0 auto;
     position: relative;
-    background: linear-gradient(
-      135deg,
-      oklch(1 0 0 / 0.86) 0%,
-      oklch(0.968 0.018 228 / 0.62) 52%,
-      oklch(0.955 0.022 245 / 0.68) 100%
-    );
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    border: 1px solid oklch(0.82 0.026 232 / 0.56);
-    box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 1),
-      inset 1px 0 0 oklch(1 0 0 / 0.78),
-      inset 0 -1px 0 oklch(0.80 0.028 236 / 0.22),
-      0 1px 2px oklch(0.28 0.025 245 / 0.06),
-      0 4px 10px -2px oklch(0.30 0.03 245 / 0.05),
-      0 22px 46px -16px oklch(0.32 0.04 240 / 0.10);
-  }
-
-  .card-milestone::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      135deg,
-      oklch(1 0 0 / 0.52) 0%,
-      oklch(0.97 0.016 225 / 0.10) 36%,
-      transparent 62%
-    );
-    pointer-events: none;
-  }
-
-  .card-milestone > * {
-    position: relative;
-    z-index: 1;
   }
 
   :global(:root[data-theme='dark']) .card-milestone {
-    background: linear-gradient(
-      142deg,
-      oklch(0.27 0.048 244 / 0.54) 0%,
-      oklch(0.22 0.036 270 / 0.50) 56%,
-      oklch(0.26 0.052 292 / 0.56) 100%
-    );
-    border-color: oklch(0.85 0.06 268 / 0.16);
-    box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.16),
-      inset 0 -1px 0 oklch(0.65 0.08 272 / 0.12),
-      0 18px 40px -12px rgba(0, 0, 0, 0.58);
-  }
-
-  :global(:root[data-theme='dark']) .card-milestone::before {
-    background: linear-gradient(
-      128deg,
-      oklch(0.9 0.04 250 / 0.12) 0%,
-      transparent 48%
-    );
+    background: var(--glass-surface, oklch(0.20 0.015 265 / 0.62));
+    border-color: rgba(255, 255, 255, 0.08);
   }
 
   :global(:root[data-theme='paper']) .card-milestone {
-    background: linear-gradient(
-      140deg,
-      oklch(0.975 0.024 72 / 0.64) 0%,
-      oklch(0.958 0.026 42 / 0.62) 100%
-    );
-    border-color: oklch(1 0 0 / 0.72);
+    background: oklch(0.99 0.005 82 / 0.72);
+    border-color: oklch(1 0 0 / 0.66);
   }
 
   :global(:root[data-theme='apple']) .card-milestone {
-    background: linear-gradient(
-      140deg,
-      oklch(0.972 0.022 238 / 0.62) 0%,
-      oklch(0.956 0.026 254 / 0.60) 100%
-    );
-    border-color: oklch(1 0 0 / 0.84);
+    background: oklch(1 0 0 / 0.70);
+    border-color: oklch(1 0 0 / 0.78);
+  }
+
+  .editorial-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--bg-subtle);
+    gap: 2px;
+  }
+
+  .editorial-tab {
+    height: 20px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .editorial-tab.active {
+    background: var(--bg-active-pill);
+    color: var(--fg-active-pill);
+  }
+
+  .briefing-list {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  .briefing-ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .briefing-item {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  :global(:root:not([data-theme='dark'])) .briefing-item {
+    border-bottom-color: var(--list-divider);
+  }
+
+  .briefing-item:last-child {
+    border-bottom: none;
+  }
+
+  .briefing-link {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 8px 4px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+    color: var(--fg-primary);
+    transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .briefing-link:hover {
+    background: var(--list-row-hover);
+  }
+
+  .briefing-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .briefing-meta {
+    flex-shrink: 0;
+    font-size: 0.6875rem;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card {
+      animation: none !important;
+    }
   }
 
   .card-services {

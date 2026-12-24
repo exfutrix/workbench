@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { chromium } from 'playwright-core';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -368,29 +369,137 @@ async function runDesktopFullMatrix(browser) {
   const collector = attachErrorCollectors(page);
 
   await page.goto(WEB_URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
 
-  // Bonjourr 纯净极简首屏断言：三段式主视觉 + 无底托 8 个常用图标 + 右下角 4 枚纯线框按钮，无搜索提示/网格/顶栏
-  const bonjourrMeta = await page.evaluate(() => ({
-    dockVisible: Boolean(document.querySelector('.dock-bar')),
-    dockShortcutCount: document.querySelectorAll('.dock-shortcut').length,
-    cornerVisible: Boolean(document.querySelector('.corner-actions')),
-    hasLaunchpadBtn: Boolean(document.querySelector('.corner-actions .dock-launchpad-btn')),
-    hasWorkspaceBtn: Boolean(document.querySelector('.corner-actions .dock-workspace-btn')),
-    hasFocusBtn: Boolean(document.querySelector('.corner-actions .dock-focus-btn')),
-    hasSettingsBtn: Boolean(document.querySelector('.corner-actions .dock-settings-btn')),
-    hasClockTime: Boolean(document.querySelector('.clock-time')),
-    hasDateRow: Boolean(document.querySelector('.hero-date-row')),
-    hasGreeting: Boolean(document.querySelector('.hero-greeting')?.textContent?.trim()),
-    cueCount: document.querySelectorAll('.search-cue-btn').length,
-    viewSwitcherCount: document.querySelectorAll('.view-switcher').length,
-    searchInputCount: document.querySelectorAll('.hero-search-input').length,
-    tileGridCount: document.querySelectorAll('.tile-grid').length,
+  // Wave 3: 验证 CommandPalette 在 Layer 0 首屏零加载，且 IME 组合态守卫 Ctrl+K / / 不误触
+  const paletteLoadedBeforeKey = await page.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .some((r) => /CommandPalette/i.test(r.name))
+  );
+  await page.evaluate(() => {
+    window.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+  });
+  await page.keyboard.press('Control+k');
+  await page.keyboard.press('/');
+  await page.waitForTimeout(100);
+  const guardedCounts = await page.evaluate(() => ({
+    palette: document.querySelectorAll('.palette-input').length,
+    inlineSearch: document.querySelectorAll('.hero-search-input').length,
   }));
+  await page.evaluate(() => {
+    window.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+  });
+  if (paletteLoadedBeforeKey) {
+    recordIssue('1440/wave3-palette-lazy-load', 'CommandPalette 不应在首屏预加载');
+  } else {
+    recordPass('1440/wave3-palette-lazy-load');
+  }
+  if (guardedCounts.palette !== 0 || guardedCounts.inlineSearch !== 0) {
+    recordIssue('1440/wave3-ime-composition-guard', JSON.stringify(guardedCounts));
+  } else {
+    recordPass('1440/wave3-ime-composition-guard');
+  }
+
+  // Wave 3: 在玄关态按 Ctrl+K 懒加载唤起命令面板 -> @mdn / @yt 胶囊 -> > focus 15 -> 正交唤起 > mute -> > ws dev
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('.palette-input');
+  await page.fill('.palette-input', '@mdn css');
+  await page.waitForTimeout(80);
+  const mdnBadge = (await page.locator('.palette-shell .active-badge').textContent())?.trim() || '';
+  const mdnHit = (await page.locator('#palette-listbox').textContent()) || '';
+  await page.fill('.palette-input', '@yt svelte');
+  await page.waitForTimeout(80);
+  const ytBadge = (await page.locator('.palette-shell .active-badge').textContent())?.trim() || '';
+  if (mdnBadge !== 'MDN' || !mdnHit.includes('MDN') || ytBadge !== 'YouTube') {
+    recordIssue('1440/wave3-at-prefix-badge', JSON.stringify({ mdnBadge, ytBadge }));
+  } else {
+    recordPass('1440/wave3-at-prefix-badge');
+  }
+  await page.fill('.palette-input', '> focus 15');
+  await page.waitForTimeout(80);
+  await page.locator('.palette-input').press('Enter');
+  await page.waitForSelector('.focus-clock-time.is-countdown', { timeout: 4000 });
+  await page.waitForTimeout(260);
+  const focus15Text = (await page.locator('.focus-clock-time').textContent())?.trim() || '';
+  // 正交浮层校验：专注态计时运行中打开 Ctrl+K 并执行 > mute，不中断倒计时
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('.palette-input');
+  const runningUnderPalette = await page.locator('.pomo-toggle.running').count();
+  await page.fill('.palette-input', '> mute');
+  await page.waitForTimeout(80);
+  await page.locator('.palette-input').press('Enter');
+  await page.locator('.palette-input').waitFor({ state: 'detached', timeout: 2000 });
+  await page.waitForTimeout(180);
+  const audioAfterMute = await page.locator('.ambient-bar').getAttribute('data-audio-state');
+  const stillInFocus = await page.evaluate(() => document.documentElement.getAttribute('data-spatial-layer'));
+  // 测试 > ws dev 与 > ws all 无刷新切换分组
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('.palette-input');
+  await page.fill('.palette-input', '> ws dev');
+  await page.waitForTimeout(80);
+  await page.locator('.palette-input').press('Enter');
+  await page.waitForTimeout(120);
+  const wsDevGroup = await page.evaluate(() => {
+    const raw = localStorage.getItem('workbench_state_v3');
+    return raw ? JSON.parse(raw).settings.activeGroupId : '';
+  });
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('.palette-input');
+  await page.fill('.palette-input', '> ws all');
+  await page.waitForTimeout(80);
+  await page.locator('.palette-input').press('Enter');
+  await page.waitForTimeout(120);
+  // 清理预设音轨并退回玄关态
+  await page.click('.ambient-trigger');
+  await page.waitForSelector('.mixer-clear-btn');
+  await page.click('.mixer-clear-btn');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(140);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.clock-time');
+  await page.waitForTimeout(260);
   if (
-    !bonjourrMeta.dockVisible ||
-    bonjourrMeta.dockShortcutCount !== 8 ||
+    !/^1[45]:\d\d$/.test(focus15Text) ||
+    runningUnderPalette !== 1 ||
+    audioAfterMute !== 'off' ||
+    stillInFocus !== 'focus' ||
+    wsDevGroup !== 'dev'
+  ) {
+    recordIssue(
+      '1440/wave3-cmd-focus-and-mute-flow',
+      JSON.stringify({ focus15Text, runningUnderPalette, audioAfterMute, stillInFocus, wsDevGroup })
+    );
+  } else {
+    recordPass('1440/wave3-cmd-focus-and-mute-flow');
+  }
+
+  // Bonjourr 纯净极简首屏断言：默认隐藏底部快捷方式、右下角默认收敛为齿轮剪影、无搜索提示/网格/顶栏
+  const bonjourrMeta = await page.evaluate(() => {
+    const secondary = document.querySelector('.corner-secondary');
+    return {
+      dockVisible: Boolean(document.querySelector('.dock-bar')),
+      dockShortcutCount: document.querySelectorAll('.dock-shortcut').length,
+      cornerVisible: Boolean(document.querySelector('.corner-actions')),
+      secondaryCollapsed: secondary ? getComputedStyle(secondary).opacity === '0' : false,
+      hasLaunchpadBtn: Boolean(document.querySelector('.corner-actions .dock-launchpad-btn')),
+      hasWorkspaceBtn: Boolean(document.querySelector('.corner-actions .dock-workspace-btn')),
+      hasFocusBtn: Boolean(document.querySelector('.corner-actions .dock-focus-btn')),
+      hasSettingsBtn: Boolean(document.querySelector('.corner-actions .dock-settings-btn')),
+      hasClockTime: Boolean(document.querySelector('.clock-time')),
+      hasDateRow: Boolean(document.querySelector('.hero-date-row')),
+      hasGreeting: Boolean(document.querySelector('.hero-greeting')?.textContent?.trim()),
+      cueCount: document.querySelectorAll('.search-cue-btn').length,
+      viewSwitcherCount: document.querySelectorAll('.view-switcher').length,
+      searchInputCount: document.querySelectorAll('.hero-search-input').length,
+      tileGridCount: document.querySelectorAll('.tile-grid').length,
+    };
+  });
+  if (
+    bonjourrMeta.dockVisible ||
+    bonjourrMeta.dockShortcutCount !== 0 ||
     !bonjourrMeta.cornerVisible ||
+    !bonjourrMeta.secondaryCollapsed ||
     !bonjourrMeta.hasLaunchpadBtn ||
     !bonjourrMeta.hasWorkspaceBtn ||
     !bonjourrMeta.hasFocusBtn ||
@@ -408,7 +517,11 @@ async function runDesktopFullMatrix(browser) {
     recordPass('1440/bonjourr-clean-desktop');
   }
 
-  // 无底托悬浮快捷图标列 & 与右下角控制组零重叠校验
+  // 快捷键 D 按需懒加载呼出底部无底托快捷图标列，校验零重叠后再次按 D 隐藏
+  await page.keyboard.press('d');
+  await page.waitForSelector('.dock-bar', { timeout: 4000 });
+  await page.waitForTimeout(180);
+  const dockCountRevealed = await page.locator('.dock-shortcut').count();
   const framelessMeta = await page.evaluate(() => {
     const bar = document.querySelector('.dock-bar');
     const corner = document.querySelector('.corner-actions');
@@ -432,8 +545,8 @@ async function runDesktopFullMatrix(browser) {
       overlaps,
     };
   });
-  if (!framelessMeta.ok) {
-    recordIssue('1440/bonjourr-frameless-shortcuts', JSON.stringify(framelessMeta));
+  if (dockCountRevealed !== 8 || !framelessMeta.ok) {
+    recordIssue('1440/bonjourr-frameless-shortcuts', JSON.stringify({ dockCountRevealed, ...framelessMeta }));
   } else {
     recordPass('1440/bonjourr-frameless-shortcuts');
   }
@@ -547,6 +660,10 @@ async function runDesktopFullMatrix(browser) {
   } else {
     recordPass('1440/dock-pin-unpin');
   }
+  // 再次按 D 键收起桌面快捷方式，恢复纯净 Bonjourr 画布
+  await page.keyboard.press('d');
+  await page.waitForFunction(() => !document.querySelector('.dock-bar'), { timeout: 3000 });
+  recordPass('1440/bonjourr-hotkey-d-dock-toggle');
 
   // Launchpad 唤出/关闭闭环（按钮 / Esc / G 键）+ 设置按钮零遮挡校验
   await page.click('.dock-launchpad-btn');
@@ -771,10 +888,29 @@ async function runDesktopFullMatrix(browser) {
   await page.waitForTimeout(300);
   await assertStateHealth(page, '1440/settings-basic', collector);
 
-  // macOS 设置窗口结构与「桌面与启动 -> 问候昵称 / 默认显示搜索栏」校验
-  const navTabCount = await page.locator('.settings-nav-item').count();
-  await page.locator('.settings-nav-item', { hasText: '桌面与启动' }).click();
-  await page.waitForTimeout(120);
+  // Bonjourr 右侧实时预览抽屉结构与「显示所有设置」/ 问候昵称 / 默认显示搜索栏校验
+  const drawerLayout = await page.evaluate(() => {
+    const dr = document.querySelector('.settings-drawer');
+    const bd = document.querySelector('.settings-backdrop');
+    if (!dr || !bd) return null;
+    const r = dr.getBoundingClientRect();
+    const bcs = getComputedStyle(bd);
+    return {
+      rightEdge: Math.round(r.right),
+      vw: window.innerWidth,
+      width: Math.round(r.width),
+      backdropBg: bcs.backgroundColor,
+      backdropBlur: bcs.backdropFilter,
+    };
+  });
+  const allSettingsSwitch = page.locator('button[aria-label="显示所有设置"]');
+  const allInit = await allSettingsSwitch.getAttribute('aria-checked');
+  const fontHiddenSimple = (await page.locator('section[aria-label="字体与光影"]').count()) === 0;
+  await allSettingsSwitch.click();
+  await page.waitForTimeout(100);
+  const allOn = await allSettingsSwitch.getAttribute('aria-checked');
+  const fontShownAll = (await page.locator('section[aria-label="字体与光影"]').count()) === 1;
+
   const greetingInput = page.locator('input[aria-label="问候昵称"]');
   await greetingInput.fill('Ricardo');
   await page.waitForTimeout(100);
@@ -790,23 +926,110 @@ async function runDesktopFullMatrix(browser) {
   await searchSwitch.click();
   await page.waitForTimeout(100);
   const offChecked = await searchSwitch.getAttribute('aria-checked');
-  await page.locator('.settings-nav-item', { hasText: '关于' }).click();
-  await page.waitForTimeout(100);
-  const aboutText = await page.locator('.settings-pane').textContent();
-  await page.locator('.settings-nav-item', { hasText: '外观与壁纸' }).click();
+
+  // 时钟 12h / 秒 / 缩放 + 自定义选项卡标题 + 隐藏角标模式
+  await page.locator('button[aria-label="显示秒"]').click();
   await page.waitForTimeout(120);
+  const clockWithSec = (await page.locator('.clock-time').textContent()) || '';
+  await page.locator('button[aria-label="显示秒"]').click();
+  const clockScaleInput = page.locator('input[aria-label="时钟大小"]');
+  await clockScaleInput.fill('1.2');
+  await clockScaleInput.dispatchEvent('input');
+  await page.waitForTimeout(80);
+  const clockScaleVar = await page.evaluate(() => document.documentElement.style.getPropertyValue('--clock-scale').trim());
+  await clockScaleInput.fill('1');
+  await clockScaleInput.dispatchEvent('input');
+  const tabTitleInput = page.locator('input[aria-label="选项卡标题"]');
+  await tabTitleInput.fill('My Quiet Start');
+  await page.waitForTimeout(80);
+  const customTitleSet = await page.title();
+  await tabTitleInput.fill('');
+  await page.waitForTimeout(80);
+  const customTitleRestored = await page.title();
+  const hideCornerSwitch = page.locator('button[aria-label="隐藏右下角图标"]');
+  await hideCornerSwitch.click();
+  await page.waitForTimeout(80);
+  const cornerAutoHidden = await page.evaluate(() =>
+    Boolean(document.querySelector('.corner-actions.is-auto-hide'))
+  );
+  await hideCornerSwitch.click();
+
   if (
-    navTabCount !== 5 ||
+    !drawerLayout ||
+    drawerLayout.rightEdge < drawerLayout.vw - 20 ||
+    drawerLayout.width > 400 ||
+    drawerLayout.backdropBg !== 'rgba(0, 0, 0, 0)' ||
+    (drawerLayout.backdropBlur && drawerLayout.backdropBlur !== 'none') ||
+    allInit !== 'false' ||
+    !fontHiddenSimple ||
+    allOn !== 'true' ||
+    !fontShownAll ||
     !greetingWithName.includes('Ricardo') ||
     greetingCleared.includes('Ricardo') ||
     initialChecked !== 'false' ||
     onChecked !== 'true' ||
-    offChecked !== 'false' ||
-    !aboutText?.includes('Workbench')
+    offChecked !== 'false'
   ) {
-    recordIssue('1440/settings-macos-window', JSON.stringify({ navTabCount, greetingWithName, greetingCleared, initialChecked, onChecked, offChecked }));
+    recordIssue(
+      '1440/settings-bonjourr-drawer',
+      JSON.stringify({ drawerLayout, allInit, fontHiddenSimple, allOn, fontShownAll, greetingWithName, greetingCleared, initialChecked, onChecked, offChecked })
+    );
   } else {
-    recordPass('1440/settings-macos-window');
+    recordPass('1440/settings-bonjourr-drawer');
+  }
+  if (
+    !/^\d{2}:\d{2}:\d{2}$/.test(clockWithSec) ||
+    clockScaleVar !== '1.2' ||
+    customTitleSet !== 'My Quiet Start' ||
+    !customTitleRestored.includes('Workbench') ||
+    !cornerAutoHidden
+  ) {
+    recordIssue(
+      '1440/phaseb-clock-title-and-corner-hide',
+      JSON.stringify({ clockWithSec, clockScaleVar, customTitleSet, customTitleRestored, cornerAutoHidden })
+    );
+  } else {
+    recordPass('1440/phaseb-clock-title-and-corner-hide');
+  }
+
+  // 极简天气：关闭时零请求；开启后 mock Open-Meteo 渲染一行描述与温度图标
+  const wxRequests = [];
+  await page.route('https://geocoding-api.open-meteo.com/**', async (route) => {
+    wxRequests.push(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        results: [{ latitude: 31.23, longitude: 121.47, name: '上海' }],
+      }),
+    });
+  });
+  await page.route('https://api.open-meteo.com/**', async (route) => {
+    wxRequests.push(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        current: { temperature_2m: 9.4, weather_code: 0, is_day: 1 },
+      }),
+    });
+  });
+  await page.waitForTimeout(100);
+  const wxZeroReqWhenOff = wxRequests.length === 0;
+  await page.locator('button[aria-label="启用极简天气"]').click();
+  await page.waitForSelector('input[aria-label="天气城市"]');
+  await page.fill('input[aria-label="天气城市"]', '上海');
+  await page.locator('input[aria-label="天气城市"]').blur();
+  await page.waitForSelector('.hero-weather', { timeout: 5000 });
+  const wxText = (await page.locator('.hero-weather').textContent()) || '';
+  await page.locator('button[aria-label="启用极简天气"]').click();
+  await page.waitForTimeout(80);
+  await page.unroute('https://geocoding-api.open-meteo.com/**');
+  await page.unroute('https://api.open-meteo.com/**');
+  if (!wxZeroReqWhenOff || !wxText.includes('现在气温') || !wxText.includes('9°')) {
+    recordIssue('1440/phaseb-weather-zero-req-and-mock', JSON.stringify({ wxZeroReqWhenOff, wxText, wxRequests }));
+  } else {
+    recordPass('1440/phaseb-weather-zero-req-and-mock');
   }
 
   for (const t of themeOrder) {
@@ -879,8 +1102,6 @@ async function runDesktopFullMatrix(browser) {
   }
 
   // 「通用」分区校验 4 等分默认搜索引擎胶囊
-  await page.locator('.settings-nav-item', { hasText: '通用' }).click();
-  await page.waitForTimeout(140);
   const engineCount = await page.locator('.engine-segmented button').count();
   if (engineCount !== 4) {
     recordIssue('1440/engine-segmented-count', `默认搜索引擎胶囊应为 4 个，实际=${engineCount}`);
@@ -897,9 +1118,9 @@ async function runDesktopFullMatrix(browser) {
     }
   }
 
-  // 「数据与同步」分区校验 Gist 申请指引与弹窗截图
-  await page.locator('.settings-nav-item', { hasText: '数据与同步' }).click();
-  await page.waitForTimeout(160);
+  // 「数据与同步」分区校验 Gist 申请指引与抽屉截图
+  await page.locator('#settings-sec-sync button', { hasText: '配置' }).click();
+  await page.waitForSelector('.guide-toggle');
   await page.locator('.guide-toggle').click();
   await page.waitForTimeout(120);
 
@@ -950,6 +1171,47 @@ async function runDesktopFullMatrix(browser) {
   await page.click('.dock-focus-btn');
   await page.waitForSelector('.focus-input');
   await page.waitForTimeout(520);
+  // Wave 1: 校验专注态时钟 tabular-nums + 滚轮锁定 + 命令面板 Esc 逐层回退
+  const focusTabular = await page.evaluate(() => {
+    const el = document.querySelector('.focus-clock-time');
+    return {
+      spatialLayer: document.documentElement.getAttribute('data-spatial-layer'),
+      fontVariantNumeric: el ? getComputedStyle(el).fontVariantNumeric : '',
+    };
+  });
+  if (focusTabular.spatialLayer !== 'focus' || !focusTabular.fontVariantNumeric.includes('tabular-nums')) {
+    recordIssue('1440/wave1-focus-tabular-nums', JSON.stringify(focusTabular));
+  } else {
+    recordPass('1440/wave1-focus-tabular-nums');
+  }
+  await page.evaluate(() => {
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(180);
+  const wheelLockedMeta = await page.evaluate(() => ({
+    spatialLayer: document.documentElement.getAttribute('data-spatial-layer'),
+    bentoCount: document.querySelectorAll('.bento').length,
+  }));
+  if (wheelLockedMeta.spatialLayer !== 'focus' || wheelLockedMeta.bentoCount !== 0) {
+    recordIssue('1440/wave1-focus-wheel-locked', JSON.stringify(wheelLockedMeta));
+  } else {
+    recordPass('1440/wave1-focus-wheel-locked');
+  }
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('.palette-input');
+  await page.waitForTimeout(160);
+  await page.keyboard.press('Escape');
+  await page.locator('.palette-input').waitFor({ state: 'detached', timeout: 2000 });
+  await page.waitForTimeout(80);
+  const afterFirstEsc = await page.evaluate(() => ({
+    paletteCount: document.querySelectorAll('.palette-input').length,
+    spatialLayer: document.documentElement.getAttribute('data-spatial-layer'),
+  }));
+  if (afterFirstEsc.paletteCount !== 0 || afterFirstEsc.spatialLayer !== 'focus') {
+    recordIssue('1440/wave1-esc-layered-unwind-palette', JSON.stringify(afterFirstEsc));
+  } else {
+    recordPass('1440/wave1-esc-layered-unwind-palette');
+  }
   const topbarInFocus = await page.evaluate(() => {
     const r = document.querySelector('.topbar-actions')?.getBoundingClientRect();
     return r ? { left: r.left, top: r.top } : null;
@@ -981,9 +1243,21 @@ async function runDesktopFullMatrix(browser) {
   await page.click('.pomo-toggle');
   await page.waitForTimeout(1250);
   const runningTitle = await page.title();
+  const countdownClockMeta = await page.evaluate(() => {
+    const el = document.querySelector('.focus-clock-time');
+    return {
+      text: el?.textContent?.trim() || '',
+      hasCountdownClass: Boolean(el?.classList.contains('is-countdown')),
+    };
+  });
   await page.click('.pomo-toggle');
   await page.waitForTimeout(80);
   const pausedTitle = await page.title();
+  if (!countdownClockMeta.hasCountdownClass || !/^24:5[789]$/.test(countdownClockMeta.text)) {
+    recordIssue('1440/wave1-clock-morph-countdown', JSON.stringify(countdownClockMeta));
+  } else {
+    recordPass('1440/wave1-clock-morph-countdown');
+  }
   if (
     !pomo45Text?.includes('45:00') ||
     !/^24:5[789] · 专注中 — Workbench$/.test(runningTitle) ||
@@ -1146,7 +1420,7 @@ async function runDesktopFullMatrix(browser) {
   }
   // 退出 Layer 0 再进入应保持静音
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await page.waitForTimeout(450);
   await page.keyboard.press('z');
   await page.waitForSelector('.ambient-bar');
@@ -1166,7 +1440,7 @@ async function runDesktopFullMatrix(browser) {
   await assertStateHealth(page, '1440/layer0-ambient-health', collector);
   await maybeShot(page, '06-desktop-1440-layer0-focus.png');
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await page.waitForTimeout(480);
   if (!topbarInFocus || topbarInFocus.left < 1000) {
     recordIssue('1440/topbar-pinned-no-jump', JSON.stringify({ topbarInFocus }));
@@ -1184,9 +1458,48 @@ async function runDesktopFullMatrix(browser) {
   await page.waitForSelector('.focus-input');
   await page.waitForTimeout(500);
   await page.keyboard.press('z');
-  await page.waitForSelector('.dock-bar');
-  await page.waitForTimeout(480);
+  await page.waitForSelector('.clock-time');
+  await page.waitForTimeout(520);
   recordPass('1440/layer0-hotkey-z');
+
+  // Wave 1: 滚轮防误触阈值(>80px 下滚进仪表盘，450ms 冷却防连跳，到顶 <-40px 上滚回玄关)
+  await page.evaluate(() => {
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(80);
+  const stayFoyer = await page.evaluate(() => document.documentElement.getAttribute('data-spatial-layer'));
+  await page.evaluate(() => {
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true }));
+  });
+  await page.waitForSelector('.bento', { timeout: 4000 });
+  const enteredDash = await page.evaluate(() => document.documentElement.getAttribute('data-spatial-layer'));
+  // 冷却期内上滚不应立即跳回
+  await page.evaluate(() => {
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(100);
+  const cooldownStayedDash = await page.evaluate(() => document.documentElement.getAttribute('data-spatial-layer'));
+  await page.waitForTimeout(420);
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, bubbles: true, cancelable: true }));
+  });
+  await page.waitForSelector('.clock-time', { timeout: 4000 });
+  const returnedFoyer = await page.evaluate(() => document.documentElement.getAttribute('data-spatial-layer'));
+  await page.waitForTimeout(500);
+  if (
+    stayFoyer !== 'foyer' ||
+    enteredDash !== 'dashboard' ||
+    cooldownStayedDash !== 'dashboard' ||
+    returnedFoyer !== 'foyer'
+  ) {
+    recordIssue(
+      '1440/wave1-wheel-foyer-dashboard',
+      JSON.stringify({ stayFoyer, enteredDash, cooldownStayedDash, returnedFoyer })
+    );
+  } else {
+    recordPass('1440/wave1-wheel-foyer-dashboard');
+  }
 
   // Layer 2 Bento 工作台（通过 Dock 入口切换 + 验证顶部返回桌面微按钮与三栏等高对齐）
   await page.click('.dock-workspace-btn');
@@ -1258,8 +1571,6 @@ async function runDesktopFullMatrix(browser) {
     });
   });
   await page.click('button[aria-label="打开偏好设置"]');
-  await page.waitForTimeout(260);
-  await page.locator('.settings-nav-item', { hasText: '通用' }).click();
   await page.waitForSelector('#gh-username');
   await page.fill('#gh-username', 'exfutrix');
   await page.locator('#gh-username').blur();
@@ -1278,8 +1589,7 @@ async function runDesktopFullMatrix(browser) {
   });
   // 清理 mock 用户名保持后续巡检干净
   await page.click('button[aria-label="打开偏好设置"]');
-  await page.waitForTimeout(260);
-  await page.locator('.settings-nav-item', { hasText: '通用' }).click();
+  await page.waitForSelector('#gh-username');
   await page.fill('#gh-username', '');
   await page.locator('#gh-username').blur();
   await page.click('button[aria-label="关闭设置"]');
@@ -1438,7 +1748,7 @@ async function runDesktopFullMatrix(browser) {
 
   // 切回启动页，测试弹窗 & 文件夹弹窗
   await page.click('button[aria-label="返回启动页"]');
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await page.waitForTimeout(480);
   const backView = await page.evaluate(() => document.documentElement.getAttribute('data-view'));
   if (backView !== 'launcher') {
@@ -1488,7 +1798,7 @@ async function runDesktopFullMatrix(browser) {
   await page.waitForSelector('.focus-input');
   await verifySettingsHitAndOpen('1440/focus');
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await page.waitForTimeout(160);
 
   // + 添加快捷方式弹窗（在 Launchpad 内打开）-> 展开更多选项 -> 切换图标模式
@@ -1528,7 +1838,7 @@ async function runDesktopFullMatrix(browser) {
     localStorage.setItem('workbench_state_v3', JSON.stringify(st));
   });
   await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await checkExclusiveIcons('1440/exclusive-icons-legacy-recovered');
 
   // 写入测试文件夹验证 FolderPopover 渲染与交互
@@ -1543,7 +1853,7 @@ async function runDesktopFullMatrix(browser) {
     localStorage.setItem('workbench_state_v3', JSON.stringify(st));
   });
   await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await openLaunchpad(page);
   await page.waitForSelector('.tile-folder');
   // 盲操 Alt+1 直接展开第 1 个条目（文件夹 fld-qa）
@@ -1568,7 +1878,7 @@ async function runLaptop1280Matrix(browser) {
   const collector = attachErrorCollectors(page);
 
   await page.goto(WEB_URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await assertStateHealth(page, '1280/layer1', collector);
   await maybeShot(page, '12a-laptop-1280-layer1.png');
   await openLaunchpad(page);
@@ -1621,7 +1931,7 @@ async function runLaptop1280Matrix(browser) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(180);
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await page.waitForTimeout(350);
 
   // 重点：1280x720 下展开「更多选项」，校验底栏取消/添加完全在视口内
@@ -1645,10 +1955,11 @@ async function runLaptop1280Matrix(browser) {
     checkBentoRowAlign: true,
   });
 
-  // macOS 设置窗口「数据与同步」+ Gist 指引
+  // 右侧设置抽屉「数据与同步」+ Gist 指引
   await page.click('button[aria-label="打开偏好设置"]');
-  await page.waitForTimeout(300);
-  await page.locator('.settings-nav-item', { hasText: '数据与同步' }).click();
+  await page.waitForSelector('.settings-window');
+  await page.locator('#settings-sec-sync button', { hasText: '配置' }).click();
+  await page.waitForSelector('.guide-toggle');
   await page.locator('.guide-toggle').click();
   await assertStateHealth(page, '1280/settings-full', collector);
   await page.keyboard.press('Escape');
@@ -1676,7 +1987,7 @@ async function runMobile390Matrix(browser) {
   const collector = attachErrorCollectors(page);
 
   await page.goto(WEB_URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await assertStateHealth(page, '390/layer1', collector);
   await maybeShot(page, '13-mobile-390-layer1.png');
   await openLaunchpad(page);
@@ -1693,7 +2004,7 @@ async function runMobile390Matrix(browser) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(180);
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.dock-bar');
+  await page.waitForSelector('.clock-time');
   await page.waitForTimeout(350);
 
   await openLaunchpad(page);
@@ -1721,7 +2032,9 @@ async function runMobile390Matrix(browser) {
   await page.waitForTimeout(300);
 
   await page.click('button[aria-label="打开偏好设置"]');
-  await page.locator('.settings-nav-item', { hasText: '数据与同步' }).click();
+  await page.waitForSelector('.settings-window');
+  await page.locator('#settings-sec-sync button', { hasText: '配置' }).click();
+  await page.waitForSelector('.guide-toggle');
   await assertStateHealth(page, '390/settings-full', collector);
 
   await context.close();
@@ -1851,7 +2164,7 @@ async function runWallpaperLiquidGlassAudit(browser) {
 
   try {
     await page.goto(WEB_URL, { waitUntil: 'networkidle' });
-    await page.waitForSelector('.dock-bar');
+    await page.waitForSelector('.clock-time');
 
     // 在浏览器离屏 Canvas 生成一张低饱和度风景测试图（暮色天空 + 远山 + 湖面倒影）
     const base64Png = await page.evaluate(() => {
@@ -1962,20 +2275,32 @@ async function runWallpaperLiquidGlassAudit(browser) {
       recordPass('wp/upload-and-idb');
     }
 
-    // 校验模糊度与暗角压暗滑块范围及实时预览
+    // 校验模糊度(0..32)、亮度(40..120)、暗角压暗(0..45)滑块范围及纹理叠加
     const sliderCheck = await page.evaluate(() => {
       const ranges = Array.from(document.querySelectorAll('.wp-sliders input[type="range"]'));
       return ranges.map((el) => ({ min: el.min, max: el.max }));
     });
     if (
-      sliderCheck.length !== 2 ||
-      sliderCheck[0].max !== '16' ||
-      sliderCheck[1].max !== '45'
+      sliderCheck.length < 3 ||
+      sliderCheck[0].max !== '32' ||
+      sliderCheck[1].min !== '40' ||
+      sliderCheck[1].max !== '120' ||
+      sliderCheck[2].max !== '45'
     ) {
       recordIssue('wp/sliders-range', JSON.stringify(sliderCheck));
     } else {
       recordPass('wp/sliders-range');
     }
+
+    // 开启「显示所有设置」校验纹理叠加层
+    const showAllWp = page.locator('button[aria-label="显示所有设置"]');
+    if ((await showAllWp.getAttribute('aria-checked')) !== 'true') {
+      await showAllWp.click();
+    }
+    await page.selectOption('select[aria-label="壁纸纹理叠加"]', 'grain');
+    await page.waitForSelector('.wb-wallpaper-texture[data-texture="grain"]');
+    await page.selectOption('select[aria-label="壁纸纹理叠加"]', 'none');
+    recordPass('wp/texture-overlay-grain');
 
     await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
@@ -2009,7 +2334,7 @@ async function runWallpaperLiquidGlassAudit(browser) {
 
     // 深色 · 启动页
     await page.click('button[aria-label="返回启动页"]');
-    await page.waitForSelector('.dock-bar');
+    await page.waitForSelector('.clock-time');
     await page.waitForTimeout(480);
     await assertStateHealth(page, 'wp/dark-launcher', collector);
     await maybeShot(page, '22-wallpaper-dark-launcher.png');
@@ -2051,6 +2376,133 @@ async function runWallpaperLiquidGlassAudit(browser) {
     } else {
       recordPass('wp/drawer-surface-opaque');
     }
+    // Wave 2: 极亮雪景/白云壁纸 OKLCH 自适应 + clockZoneLuma > 0.68 暗角守卫 + 刷新 0ms 无闪烁持久化
+    const brightPngPath = path.join(tmpDir, '_test-bright-wallpaper.png');
+    const darkPngPath = path.join(tmpDir, '_test-dark-wallpaper.png');
+    const brightB64 = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 960;
+      c.height = 600;
+      const ctx = c.getContext('2d');
+      const g = ctx.createLinearGradient(0, 0, 0, 600);
+      g.addColorStop(0, '#eef5fb');
+      g.addColorStop(0.55, '#f6f9fc');
+      g.addColorStop(1, '#dce7f2');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 960, 600);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    fs.writeFileSync(brightPngPath, Buffer.from(brightB64, 'base64'));
+    await page.setInputFiles('.settings-window input[type="file"][accept*="image"]', brightPngPath);
+    await page.waitForFunction(
+      () => document.documentElement.getAttribute('data-wallpaper-guard') === 'on',
+      { timeout: 6000 }
+    );
+    await page.waitForTimeout(220);
+    const brightMeta = await page.evaluate(async () => {
+      const rs = getComputedStyle(document.documentElement);
+      const idbMeta = await new Promise((resolve) => {
+        const req = indexedDB.open('workbench-db');
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('wallpapers', 'readonly');
+          const g = tx.objectStore('wallpapers').get('raw');
+          g.onsuccess = () => {
+            db.close();
+            resolve(g.result?.meta || null);
+          };
+          g.onerror = () => {
+            db.close();
+            resolve(null);
+          };
+        };
+        req.onerror = () => resolve(null);
+      });
+      return {
+        hue: rs.getPropertyValue('--wp-hue').trim(),
+        chroma: Number(rs.getPropertyValue('--wp-chroma').trim()),
+        clockLuma: Number(rs.getPropertyValue('--wp-clock-luma').trim()),
+        scrimAlpha: Number(rs.getPropertyValue('--wp-scrim-alpha').trim()),
+        guard: document.documentElement.getAttribute('data-wallpaper-guard'),
+        idbClockLuma: idbMeta?.clockZoneLuma ?? 0,
+      };
+    });
+    if (
+      !brightMeta.hue ||
+      brightMeta.chroma < 0.04 ||
+      brightMeta.chroma > 0.11 ||
+      brightMeta.clockLuma <= 0.68 ||
+      brightMeta.scrimAlpha < 0.18 ||
+      brightMeta.scrimAlpha > 0.26 ||
+      brightMeta.guard !== 'on' ||
+      brightMeta.idbClockLuma <= 0.68
+    ) {
+      recordIssue('wp/wave2-bright-scrim-guard', JSON.stringify(brightMeta));
+    } else {
+      recordPass('wp/wave2-bright-scrim-guard');
+    }
+
+    // 刷新后由 theme-init.js 同步注入（0ms 无闪烁持久化校验）
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const reloadedMeta = await page.evaluate(() => {
+      const rs = document.documentElement.style;
+      return {
+        guard: document.documentElement.getAttribute('data-wallpaper-guard'),
+        hue: rs.getPropertyValue('--wp-hue').trim(),
+        chroma: Number(rs.getPropertyValue('--wp-chroma').trim()),
+        scrimAlpha: Number(rs.getPropertyValue('--wp-scrim-alpha').trim()),
+      };
+    });
+    if (
+      reloadedMeta.guard !== 'on' ||
+      !reloadedMeta.hue ||
+      reloadedMeta.chroma < 0.04 ||
+      reloadedMeta.scrimAlpha < 0.18
+    ) {
+      recordIssue('wp/wave2-reload-zero-flash', JSON.stringify(reloadedMeta));
+    } else {
+      recordPass('wp/wave2-reload-zero-flash');
+    }
+
+    // 深色壁纸：无局部暗角守卫、polarity=dark
+    await page.waitForSelector('.clock-time');
+    await page.click('button[aria-label="打开偏好设置"]');
+    await page.waitForSelector('.settings-window');
+    const darkB64 = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 960;
+      c.height = 600;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#152238';
+      ctx.fillRect(0, 0, 960, 600);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    fs.writeFileSync(darkPngPath, Buffer.from(darkB64, 'base64'));
+    await page.setInputFiles('.settings-window input[type="file"][accept*="image"]', darkPngPath);
+    await page.waitForFunction(
+      () => !document.documentElement.hasAttribute('data-wallpaper-guard'),
+      { timeout: 6000 }
+    );
+    await page.waitForTimeout(200);
+    const darkMeta = await page.evaluate(() => ({
+      tone: document.documentElement.getAttribute('data-wallpaper-tone'),
+      guard: document.documentElement.getAttribute('data-wallpaper-guard'),
+      clockLuma: Number(getComputedStyle(document.documentElement).getPropertyValue('--wp-clock-luma').trim()),
+      scrimAlpha: Number(getComputedStyle(document.documentElement).getPropertyValue('--wp-scrim-alpha').trim()),
+    }));
+    if (
+      darkMeta.tone !== 'dark' ||
+      darkMeta.guard !== null ||
+      darkMeta.clockLuma >= 0.5 ||
+      darkMeta.scrimAlpha !== 0
+    ) {
+      recordIssue('wp/wave2-dark-wallpaper-no-scrim', JSON.stringify(darkMeta));
+    } else {
+      recordPass('wp/wave2-dark-wallpaper-no-scrim');
+    }
+    if (fs.existsSync(brightPngPath)) fs.unlinkSync(brightPngPath);
+    if (fs.existsSync(darkPngPath)) fs.unlinkSync(darkPngPath);
+
     await page.locator('button', { hasText: '恢复纯光影底' }).click();
     await page.waitForFunction(
       () => !document.documentElement.hasAttribute('data-wallpaper'),
@@ -2088,11 +2540,230 @@ async function runWallpaperLiquidGlassAudit(browser) {
     } else {
       recordPass('wp/clear-and-idb');
     }
+
+    // Phase B: 可选每日在线摄影壁纸 mock 校验（点击「每日摄影」→ 烘焙入 IDB → 左下角署名 → 恢复纯光影底）
+    const dailyPngBuf = fs.readFileSync(testPngPath);
+    await page.route('https://picsum.photos/v2/list*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { id: '999', author: 'Marcozzolo90', width: 1920, height: 1080 },
+        ]),
+      });
+    });
+    await page.route('https://picsum.photos/id/999/1920/1080', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'image/png',
+        body: dailyPngBuf,
+      });
+    });
+    await page.locator('button[role="radio"]', { hasText: '每日摄影' }).click();
+    await page.waitForSelector('.wp-credit', { timeout: 8000 });
+    const creditText = (await page.locator('.wp-credit').textContent()) || '';
+    const dailyActive = await page.evaluate(() =>
+      document.documentElement.getAttribute('data-wallpaper') === 'on' &&
+      Boolean(document.querySelector('.wb-wallpaper-img'))
+    );
+    await page.unroute('https://picsum.photos/v2/list*');
+    await page.unroute('https://picsum.photos/id/999/1920/1080');
+    await page.locator('button', { hasText: '恢复纯光影底' }).click();
+    await page.waitForFunction(
+      () => !document.documentElement.hasAttribute('data-wallpaper'),
+      { timeout: 6000 }
+    );
+    if (!dailyActive || !creditText.includes('Marcozzolo90')) {
+      recordIssue('wp/phaseb-daily-wallpaper-mock', JSON.stringify({ dailyActive, creditText }));
+    } else {
+      recordPass('wp/phaseb-daily-wallpaper-mock');
+    }
   } finally {
     collector.drain('wp/cleanup');
     if (fs.existsSync(testPngPath)) fs.unlinkSync(testPngPath);
     if (!SHOTS_DIR && fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
     await context.close();
+  }
+}
+
+async function runWave4DashboardAudit(browser) {
+  console.log('\n=== 6. Wave 4 第二屏编辑风仪表盘（零首屏请求 + SWR + 红线体积门禁） ===');
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  const collector = attachErrorCollectors(page);
+  const dashboardRequests = [];
+  const mockNowIso = new Date().toISOString();
+
+  try {
+    await page.addInitScript(() => {
+      if (localStorage.getItem('workbench_state_v3')) return;
+      localStorage.setItem(
+        'workbench_state_v3',
+        JSON.stringify({
+          version: 3,
+          settings: {
+            theme: 'atmosphere',
+            activeView: 'launcher',
+            focusMode: false,
+            githubUsername: 'exfutrix',
+            rssFeedUrl: 'https://example.com/feed.xml',
+          },
+        })
+      );
+    });
+    await page.route('**/*', async (route) => {
+      const url = route.request().url();
+      if (
+        url.includes('api.github.com') ||
+        url.includes('example.com/feed.xml') ||
+        url.includes('localhost:5173') ||
+        url.includes('localhost:8000')
+      ) {
+        dashboardRequests.push(url);
+        if (url.includes('api.github.com')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify([
+              { type: 'PushEvent', created_at: mockNowIso, payload: { size: 4 } },
+            ]),
+          });
+          return;
+        }
+        if (url.includes('example.com/feed.xml')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/rss+xml',
+            body: `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Editorial Weekly</title>
+<item><title>Quiet UI Engineering Notes</title><link>https://example.com/post-1</link><pubDate>${mockNowIso}</pubDate></item>
+<item><title>Local-first Browser Workspaces</title><link>https://example.com/post-2</link><pubDate>${mockNowIso}</pubDate></item>
+</channel></rss>`,
+          });
+          return;
+        }
+        await route.abort();
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(WEB_URL, { waitUntil: 'networkidle' });
+    await page.waitForSelector('.clock-time');
+    await page.waitForTimeout(1200);
+    const layer0BentoCount = await page.locator('.bento').count();
+    if (dashboardRequests.length !== 0 || layer0BentoCount !== 0) {
+      recordIssue(
+        '1440/wave4-layer0-zero-dashboard-requests',
+        `requests=${JSON.stringify(dashboardRequests)} bento=${layer0BentoCount}`
+      );
+    } else {
+      recordPass('1440/wave4-layer0-zero-dashboard-requests');
+    }
+
+    // 向下滚轮 > 80px 触发按需挂载仪表盘与后台活数据
+    await page.evaluate(() => {
+      window.dispatchEvent(new WheelEvent('wheel', { deltaY: 110, bubbles: true, cancelable: true }));
+    });
+    await page.waitForSelector('.bento', { timeout: 5000 });
+    await page.waitForSelector('.gh-heatmap', { timeout: 5000 });
+    await page.locator('.editorial-tab', { hasText: '简报' }).click();
+    await page.waitForSelector('.briefing-link', { timeout: 5000 });
+    const firstFeedTitle = (await page.locator('.briefing-title').first().textContent())?.trim() || '';
+    const requestCountAfterEnter = dashboardRequests.length;
+
+    // SWR 校验：刷新回玄关态后再次下滑，缓存瞬显且不破坏红线
+    await page.evaluate(() => {
+      const raw = localStorage.getItem('workbench_state_v3');
+      if (raw) {
+        const s = JSON.parse(raw);
+        s.settings.activeView = 'launcher';
+        localStorage.setItem('workbench_state_v3', JSON.stringify(s));
+      }
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('.clock-time');
+    await page.evaluate(() => {
+      window.dispatchEvent(new WheelEvent('wheel', { deltaY: 110, bubbles: true, cancelable: true }));
+    });
+    await page.waitForSelector('.bento', { timeout: 5000 });
+    await page.locator('.editorial-tab', { hasText: '简报' }).click();
+    const cachedFeedTitle = (await page.locator('.briefing-title').first().textContent())?.trim() || '';
+    if (
+      requestCountAfterEnter < 2 ||
+      !firstFeedTitle.includes('Quiet UI') ||
+      cachedFeedTitle !== firstFeedTitle
+    ) {
+      recordIssue(
+        '1440/wave4-wheel-triggers-dashboard-and-swr',
+        JSON.stringify({ requestCountAfterEnter, firstFeedTitle, cachedFeedTitle })
+      );
+    } else {
+      recordPass('1440/wave4-wheel-triggers-dashboard-and-swr');
+    }
+
+    // 去卡片化编辑风校验：零未读红点徽章，统一 16px 玻璃卡 + 三栏对齐
+    const editorialCheck = await page.evaluate(() => {
+      const cards = Array.from(document.querySelectorAll('.bento .card'));
+      const badRadii = cards.filter((c) => Math.abs(parseFloat(getComputedStyle(c).borderRadius) - 16) > 1);
+      const redBadges = Array.from(document.querySelectorAll('.bento *')).filter((el) => {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return (
+          r.width > 0 &&
+          r.width <= 24 &&
+          r.height <= 24 &&
+          /rgb\(\s*2[0-5]\d,\s*[0-6]\d,\s*[0-6]\d\)/.test(cs.backgroundColor)
+        );
+      });
+      return {
+        cardCount: cards.length,
+        badRadiiCount: badRadii.length,
+        redBadgeCount: redBadges.length,
+      };
+    });
+    if (
+      editorialCheck.cardCount !== 5 ||
+      editorialCheck.badRadiiCount !== 0 ||
+      editorialCheck.redBadgeCount !== 0
+    ) {
+      recordIssue('1440/wave4-editorial-no-red-badges', JSON.stringify(editorialCheck));
+    } else {
+      recordPass('1440/wave4-editorial-no-red-badges');
+    }
+    await assertStateHealth(page, '1440/wave4-editorial-align', collector, {
+      checkBentoRowAlign: true,
+      checkBentoSingleScreen: true,
+    });
+  } finally {
+    collector.drain('wave4/cleanup');
+    await context.close();
+  }
+
+  // 硬门禁：MV3 newtab 首屏主包 gzip 体积严格 <= 72.00 KB
+  const newtabHtml = fs.readFileSync(path.join(MV3_DIR, 'newtab.html'), 'utf8');
+  const assetRe = /(?:src|href)="([^"]+\.(?:js|css))"/g;
+  let match;
+  let totalGzBytes = 0;
+  let gzNoInitBytes = 0;
+  while ((match = assetRe.exec(newtabHtml)) !== null) {
+    const rel = match[1].replace(/^\//, '');
+    const buf = fs.readFileSync(path.join(MV3_DIR, rel));
+    const gz = zlib.gzipSync(buf).length;
+    totalGzBytes += gz;
+    if (!rel.includes('theme-init')) gzNoInitBytes += gz;
+  }
+  const totalKb = (totalGzBytes / 1024).toFixed(2);
+  const noInitKb = (gzNoInitBytes / 1024).toFixed(2);
+  if (totalGzBytes > 72 * 1024) {
+    recordIssue(
+      'gate/mv3-initial-gzip-under-72kb',
+      `首屏主包超标: ${totalKb} KB gz (excl. theme-init: ${noInitKb} KB gz) > 72.00 KB gz`
+    );
+  } else {
+    recordPass(`gate/mv3-initial-gzip-under-72kb (${totalKb} KB gz; excl. theme-init: ${noInitKb} KB gz)`);
   }
 }
 
@@ -2126,6 +2797,7 @@ async function main() {
     await runMobile390Matrix(browser);
     await runExtensionPagesAudit(browser);
     await runWallpaperLiquidGlassAudit(browser);
+    await runWave4DashboardAudit(browser);
 
     console.log('\n==============================');
     console.log(`巡检通过项: ${passedChecks.length}`);

@@ -10,12 +10,17 @@ import {
 import type {
   AppSettings,
   CachedIconRecord,
+  ClockDisplayMode,
   DailySnapshot,
+  DockStyle,
+  HeroFontFamily,
+  HeroFontWeight,
   IconSize,
   IconStyle,
   ShortcutItem,
   ThemeId,
   ViewLayer,
+  WallpaperTexture,
   WorkbenchState,
 } from './types';
 
@@ -46,6 +51,15 @@ export interface WallpaperBlobRecord {
   blob: Blob;
   blur?: number;
   dim?: number;
+  meta?: {
+    hue: number;
+    chroma: number;
+    avgLuma: number;
+    clockZoneLuma: number;
+    polarity: 'light' | 'dark';
+    scrimAlpha: number;
+    accentColor: string;
+  };
   updatedAt: number;
 }
 
@@ -246,6 +260,34 @@ function updateThemeColorMeta(color: string): void {
   meta.setAttribute('content', color);
 }
 
+const DEFAULT_TAB_TITLE = 'Workbench · 个人工作台';
+const VALID_TEXTURES = new Set<WallpaperTexture>(['none', 'grain', 'dots', 'paper']);
+const VALID_FONT_FAMILIES = new Set<HeroFontFamily>(['sans', 'serif', 'mono', 'custom']);
+const VALID_FONT_WEIGHTS = new Set<HeroFontWeight>([200, 300, 400, 500]);
+
+export function sanitizeCustomFontFamily(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[{}<>;:"'`\\]/g, '').trim().slice(0, 60);
+}
+
+export function resolveHeroFontFamilyCss(
+  family?: HeroFontFamily,
+  customFont?: string
+): string {
+  const cleanCustom = sanitizeCustomFontFamily(customFont);
+  if (family === 'serif') return 'var(--font-serif)';
+  if (family === 'mono') return 'var(--font-mono)';
+  if (family === 'custom' && cleanCustom) {
+    return `'${cleanCustom}', var(--font-display)`;
+  }
+  return 'var(--font-display)';
+}
+
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, v));
+}
+
 export function syncAppearanceSnapshot(settings: AppSettings): void {
   try {
     const theme: ThemeId = VALID_THEMES.has(settings.theme)
@@ -259,11 +301,49 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
       settings.activeView === 'workspace' ? 'workspace' : 'launcher';
     const wallpaperEnabled = Boolean(settings.wallpaper?.enabled);
     const wallpaperIsLight = Boolean(settings.wallpaper?.isLightImage);
+    const wpHue =
+      typeof settings.wallpaper?.hue === 'number' && Number.isFinite(settings.wallpaper.hue)
+        ? Math.round(((settings.wallpaper.hue % 360) + 360) % 360 * 10) / 10
+        : null;
+    const wpChroma =
+      typeof settings.wallpaper?.chroma === 'number' && Number.isFinite(settings.wallpaper.chroma)
+        ? Math.round(Math.max(0.04, Math.min(0.11, settings.wallpaper.chroma)) * 1000) / 1000
+        : null;
+    const wpClockLuma =
+      typeof settings.wallpaper?.clockZoneLuma === 'number' &&
+      Number.isFinite(settings.wallpaper.clockZoneLuma)
+        ? Math.round(Math.max(0, Math.min(1, settings.wallpaper.clockZoneLuma)) * 1000) / 1000
+        : null;
+    const wpScrimAlpha =
+      typeof settings.wallpaper?.scrimAlpha === 'number' &&
+      Number.isFinite(settings.wallpaper.scrimAlpha)
+        ? Math.round(Math.max(0, Math.min(0.26, settings.wallpaper.scrimAlpha)) * 1000) / 1000
+        : 0;
+    const wpPolarity: 'light' | 'dark' =
+      settings.wallpaper?.polarity === 'light' ||
+      (settings.wallpaper?.polarity !== 'dark' && wallpaperIsLight)
+        ? 'light'
+        : 'dark';
     const wallpaperAccent =
       typeof settings.wallpaper?.accentColor === 'string' &&
       SAFE_OKLCH_RE.test(settings.wallpaper.accentColor.trim())
         ? settings.wallpaper.accentColor.trim()
         : null;
+
+    const clockScale = Math.round(clampNum(settings.clockScale, 0.75, 1.4, 1) * 100) / 100;
+    const greetingScale = Math.round(clampNum(settings.greetingScale, 0.75, 1.4, 1) * 100) / 100;
+    const dockRadius = Math.round(clampNum(settings.dockRadius, 6, 24, 13));
+    const fontFamily: HeroFontFamily = VALID_FONT_FAMILIES.has(settings.fontFamily as HeroFontFamily)
+      ? (settings.fontFamily as HeroFontFamily)
+      : 'sans';
+    const customFontFamily = sanitizeCustomFontFamily(settings.customFontFamily);
+    const fontWeight: HeroFontWeight = VALID_FONT_WEIGHTS.has(settings.fontWeight as HeroFontWeight)
+      ? (settings.fontWeight as HeroFontWeight)
+      : 300;
+    const textShadowStrength = Math.round(clampNum(settings.textShadowStrength, 0, 100, 35));
+    const textShadowAlpha = Math.round((textShadowStrength / 100) * 0.75 * 1000) / 1000;
+    const wpFadeMs = Math.round(clampNum(settings.wallpaper?.fadeInMs, 0, 800, 280));
+    const tabTitle = typeof settings.tabTitle === 'string' ? settings.tabTitle.trim().slice(0, 40) : '';
 
     const snapshot = {
       theme,
@@ -272,8 +352,22 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
       activeView,
       focusMode: Boolean(settings.focusMode),
       wallpaperEnabled,
-      wallpaperIsLight,
+      wallpaperIsLight: wpPolarity === 'light',
+      wallpaperPolarity: wpPolarity,
+      wallpaperHue: wpHue,
+      wallpaperChroma: wpChroma,
+      wallpaperClockLuma: wpClockLuma,
+      wallpaperScrimAlpha: wpScrimAlpha,
       wallpaperAccent,
+      clockScale,
+      greetingScale,
+      dockRadius,
+      fontFamily,
+      customFontFamily,
+      fontWeight,
+      textShadowAlpha,
+      tabTitle,
+      wpFadeMs,
     };
     localStorage.setItem(APPEARANCE_KEY, JSON.stringify(snapshot));
 
@@ -285,6 +379,16 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
     root.setAttribute('data-icon-size', iconSize);
     root.setAttribute('data-icon-style', iconStyle);
     root.setAttribute('data-view', activeView);
+    root.style.setProperty('--clock-scale', String(clockScale));
+    root.style.setProperty('--greeting-scale', String(greetingScale));
+    root.style.setProperty('--dock-radius', `${dockRadius}px`);
+    root.style.setProperty('--hero-font-family', resolveHeroFontFamilyCss(fontFamily, customFontFamily));
+    root.style.setProperty('--hero-font-weight', String(fontWeight));
+    root.style.setProperty('--hero-text-shadow-alpha', String(textShadowAlpha));
+    root.style.setProperty('--wp-fade-ms', `${wpFadeMs}ms`);
+    if (isNewtab && typeof document.title === 'string' && !document.title.includes(' · 专注中')) {
+      document.title = tabTitle || DEFAULT_TAB_TITLE;
+    }
     if (snapshot.focusMode) {
       root.setAttribute('data-focus-mode', 'on');
     } else {
@@ -292,10 +396,30 @@ export function syncAppearanceSnapshot(settings: AppSettings): void {
     }
     if (applyWallpaper) {
       root.setAttribute('data-wallpaper', 'on');
-      root.setAttribute('data-wallpaper-tone', wallpaperIsLight ? 'light' : 'dark');
+      root.setAttribute('data-wallpaper-tone', wpPolarity);
+      if (wpHue !== null) root.style.setProperty('--wp-hue', String(wpHue));
+      else root.style.removeProperty('--wp-hue');
+      if (wpChroma !== null) root.style.setProperty('--wp-chroma', wpChroma.toFixed(3));
+      else root.style.removeProperty('--wp-chroma');
+      if (wpClockLuma !== null) {
+        root.style.setProperty('--wp-clock-luma', wpClockLuma.toFixed(3));
+      } else {
+        root.style.removeProperty('--wp-clock-luma');
+      }
+      root.style.setProperty('--wp-scrim-alpha', wpScrimAlpha > 0 ? wpScrimAlpha.toFixed(3) : '0');
+      if ((wpClockLuma !== null && wpClockLuma > 0.68) || wpScrimAlpha >= 0.18) {
+        root.setAttribute('data-wallpaper-guard', 'on');
+      } else {
+        root.removeAttribute('data-wallpaper-guard');
+      }
     } else {
       root.removeAttribute('data-wallpaper');
       root.removeAttribute('data-wallpaper-tone');
+      root.removeAttribute('data-wallpaper-guard');
+      root.style.removeProperty('--wp-hue');
+      root.style.removeProperty('--wp-chroma');
+      root.style.removeProperty('--wp-clock-luma');
+      root.style.removeProperty('--wp-scrim-alpha');
     }
     const bgMap: Record<ThemeId, string> = {
       atmosphere: '#f5f8fc',
@@ -495,14 +619,38 @@ function hydrateState(raw: unknown): WorkbenchState {
       },
       wallpaper: {
         enabled: Boolean(settingsSrc.wallpaper?.enabled),
+        source:
+          settingsSrc.wallpaper?.source === 'daily' ||
+          settingsSrc.wallpaper?.source === 'local' ||
+          settingsSrc.wallpaper?.source === 'none'
+            ? settingsSrc.wallpaper.source
+            : settingsSrc.wallpaper?.enabled
+              ? 'local'
+              : 'none',
         blur:
           typeof settingsSrc.wallpaper?.blur === 'number'
-            ? Math.max(0, Math.min(16, settingsSrc.wallpaper.blur))
+            ? Math.max(0, Math.min(32, settingsSrc.wallpaper.blur))
             : 0,
         dim:
           typeof settingsSrc.wallpaper?.dim === 'number'
             ? Math.max(0, Math.min(45, settingsSrc.wallpaper.dim))
             : 18,
+        brightness: Math.round(clampNum(settingsSrc.wallpaper?.brightness, 40, 120, 100)),
+        fadeInMs: Math.round(clampNum(settingsSrc.wallpaper?.fadeInMs, 0, 800, 280)),
+        texture: VALID_TEXTURES.has(settingsSrc.wallpaper?.texture as WallpaperTexture)
+          ? (settingsSrc.wallpaper!.texture as WallpaperTexture)
+          : 'none',
+        dailyFrequency:
+          settingsSrc.wallpaper?.dailyFrequency === 'manual' ? 'manual' : 'daily',
+        dailyPhotoCredit:
+          typeof settingsSrc.wallpaper?.dailyPhotoCredit === 'string'
+            ? settingsSrc.wallpaper.dailyPhotoCredit.trim().slice(0, 80)
+            : '',
+        dailyPhotoDate:
+          typeof settingsSrc.wallpaper?.dailyPhotoDate === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(settingsSrc.wallpaper.dailyPhotoDate)
+            ? settingsSrc.wallpaper.dailyPhotoDate
+            : '',
         updatedAt:
           typeof settingsSrc.wallpaper?.updatedAt === 'number'
             ? settingsSrc.wallpaper.updatedAt
@@ -513,6 +661,31 @@ function hydrateState(raw: unknown): WorkbenchState {
             ? settingsSrc.wallpaper.accentColor.trim()
             : null,
         isLightImage: Boolean(settingsSrc.wallpaper?.isLightImage),
+        hue:
+          typeof settingsSrc.wallpaper?.hue === 'number' &&
+          Number.isFinite(settingsSrc.wallpaper.hue)
+            ? Math.round(((settingsSrc.wallpaper.hue % 360) + 360) % 360 * 10) / 10
+            : null,
+        chroma:
+          typeof settingsSrc.wallpaper?.chroma === 'number' &&
+          Number.isFinite(settingsSrc.wallpaper.chroma)
+            ? Math.round(Math.max(0.04, Math.min(0.11, settingsSrc.wallpaper.chroma)) * 1000) / 1000
+            : null,
+        clockZoneLuma:
+          typeof settingsSrc.wallpaper?.clockZoneLuma === 'number' &&
+          Number.isFinite(settingsSrc.wallpaper.clockZoneLuma)
+            ? Math.round(Math.max(0, Math.min(1, settingsSrc.wallpaper.clockZoneLuma)) * 1000) / 1000
+            : null,
+        scrimAlpha:
+          typeof settingsSrc.wallpaper?.scrimAlpha === 'number' &&
+          Number.isFinite(settingsSrc.wallpaper.scrimAlpha)
+            ? Math.round(Math.max(0, Math.min(0.26, settingsSrc.wallpaper.scrimAlpha)) * 1000) / 1000
+            : 0,
+        polarity:
+          settingsSrc.wallpaper?.polarity === 'light' ||
+          settingsSrc.wallpaper?.polarity === 'dark'
+            ? settingsSrc.wallpaper.polarity
+            : null,
       },
       servicePanelCollapsed: Boolean(settingsSrc.servicePanelCollapsed),
       customCss:
@@ -523,11 +696,56 @@ function hydrateState(raw: unknown): WorkbenchState {
         typeof settingsSrc.githubUsername === 'string'
           ? settingsSrc.githubUsername.trim().replace(/^@/, '').slice(0, 39)
           : '',
+      rssFeedUrl:
+        typeof settingsSrc.rssFeedUrl === 'string' &&
+        /^https?:\/\//i.test(settingsSrc.rssFeedUrl.trim()) &&
+        isSafeUrl(settingsSrc.rssFeedUrl.trim())
+          ? settingsSrc.rssFeedUrl.trim().slice(0, 300)
+          : '',
       showSearchByDefault: Boolean(settingsSrc.showSearchByDefault),
       greetingName:
         typeof settingsSrc.greetingName === 'string'
           ? settingsSrc.greetingName.trim().slice(0, 24)
           : '',
+      showDockShortcuts: settingsSrc.showDockShortcuts === true,
+      openLinksInNewTab: Boolean(settingsSrc.openLinksInNewTab),
+      dockRadius: Math.round(clampNum(settingsSrc.dockRadius, 6, 24, 13)),
+      dockMaxItems: Math.round(clampNum(settingsSrc.dockMaxItems, 4, 10, 8)),
+      dockStyle: (settingsSrc.dockStyle === 'icon-label' ? 'icon-label' : 'icon') as DockStyle,
+      showClock: settingsSrc.showClock !== false,
+      clockHour12: Boolean(settingsSrc.clockHour12),
+      clockShowSeconds: Boolean(settingsSrc.clockShowSeconds),
+      clockScale: Math.round(clampNum(settingsSrc.clockScale, 0.75, 1.4, 1) * 100) / 100,
+      clockDisplay: (
+        settingsSrc.clockDisplay === 'clock' || settingsSrc.clockDisplay === 'date'
+          ? settingsSrc.clockDisplay
+          : 'both'
+      ) as ClockDisplayMode,
+      showGreeting: settingsSrc.showGreeting !== false,
+      greetingScale: Math.round(clampNum(settingsSrc.greetingScale, 0.75, 1.4, 1) * 100) / 100,
+      weather: {
+        enabled: Boolean(settingsSrc.weather?.enabled),
+        city:
+          typeof settingsSrc.weather?.city === 'string'
+            ? settingsSrc.weather.city.trim().slice(0, 40)
+            : '',
+        unit: settingsSrc.weather?.unit === 'f' ? 'f' : 'c',
+        display: settingsSrc.weather?.display === 'icon' ? 'icon' : 'both',
+      },
+      fontFamily: VALID_FONT_FAMILIES.has(settingsSrc.fontFamily as HeroFontFamily)
+        ? (settingsSrc.fontFamily as HeroFontFamily)
+        : 'sans',
+      customFontFamily: sanitizeCustomFontFamily(settingsSrc.customFontFamily),
+      fontWeight: VALID_FONT_WEIGHTS.has(settingsSrc.fontWeight as HeroFontWeight)
+        ? (settingsSrc.fontWeight as HeroFontWeight)
+        : 300,
+      textShadowStrength: Math.round(clampNum(settingsSrc.textShadowStrength, 0, 100, 35)),
+      tabTitle:
+        typeof settingsSrc.tabTitle === 'string'
+          ? settingsSrc.tabTitle.trim().slice(0, 40)
+          : '',
+      hideCornerIcons: Boolean(settingsSrc.hideCornerIcons),
+      showAllSettings: Boolean(settingsSrc.showAllSettings),
       ambientSound: (() => {
         const raw = settingsSrc.ambientSound as
           | {

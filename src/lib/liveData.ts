@@ -1,4 +1,4 @@
-import { isExtensionEnvironment } from './storage';
+import { isExtensionEnvironment, isSafeUrl } from './storage';
 
 export type ServiceHealth = 'idle' | 'checking' | 'up' | 'down';
 
@@ -15,9 +15,27 @@ export interface GithubActivitySummary {
   updatedAt: number;
 }
 
+export interface FeedBriefItem {
+  title: string;
+  link: string;
+  publishedAt: string;
+  source: string;
+}
+
+export interface FeedBriefing {
+  feedUrl: string;
+  source: string;
+  items: FeedBriefItem[];
+  updatedAt: number;
+}
+
 const GH_CACHE_KEY = 'workbench_gh_activity_v2';
 const GH_CACHE_TTL_MS = 30 * 60 * 1000;
 const GH_ERROR_COOLDOWN_MS = 15 * 60 * 1000;
+const SVC_CACHE_KEY = 'workbench_service_health_v1';
+const SVC_CACHE_TTL_MS = 10 * 60 * 1000;
+const RSS_CACHE_KEY = 'workbench_rss_cache_v1';
+const RSS_CACHE_TTL_MS = 15 * 60 * 1000;
 const GH_USERNAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 const PROBE_TIMEOUT_MS = 1500;
 const PROBE_CONCURRENCY = 3;
@@ -86,6 +104,40 @@ async function probeSingleService(
   }
 }
 
+export function readCachedServiceHealth(): Record<string, ServiceHealth> {
+  try {
+    const raw = localStorage.getItem(SVC_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as {
+      updatedAt?: number;
+      health?: Record<string, ServiceHealth>;
+    };
+    if (
+      !parsed ||
+      typeof parsed.updatedAt !== 'number' ||
+      Date.now() - parsed.updatedAt > SVC_CACHE_TTL_MS ||
+      !parsed.health ||
+      typeof parsed.health !== 'object'
+    ) {
+      return {};
+    }
+    return parsed.health;
+  } catch {
+    return {};
+  }
+}
+
+function writeCachedServiceHealth(health: Record<string, ServiceHealth>): void {
+  try {
+    localStorage.setItem(
+      SVC_CACHE_KEY,
+      JSON.stringify({ updatedAt: Date.now(), health })
+    );
+  } catch {
+    // 忽略配额限制
+  }
+}
+
 export async function probeLocalServices(
   targets: Array<{ id: string; url: string }>,
   outerSignal?: AbortSignal
@@ -98,6 +150,7 @@ export async function probeLocalServices(
     for (const t of targets) {
       result[t.id] = 'down';
     }
+    writeCachedServiceHealth(result);
     return result;
   }
 
@@ -112,6 +165,9 @@ export async function probeLocalServices(
     }
   });
   await Promise.all(workers);
+  if (!outerSignal?.aborted) {
+    writeCachedServiceHealth(result);
+  }
   return result;
 }
 
@@ -197,6 +253,14 @@ interface GithubPublicEvent {
     size?: number;
     commits?: unknown[];
   };
+}
+
+export function readCachedGithubActivity(
+  rawUsername: string
+): GithubActivitySummary | null {
+  const username = rawUsername.trim().replace(/^@/, '').slice(0, 39);
+  if (!username || !GH_USERNAME_RE.test(username)) return null;
+  return readGithubCache(username)?.summary ?? null;
 }
 
 export async function fetchGithub14DayActivity(
@@ -310,6 +374,211 @@ export async function fetchGithub14DayActivity(
     return summary;
   } catch {
     return cached;
+  } finally {
+    clearTimeout(timer);
+    if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);
+  }
+}
+
+// ===== 轻量编辑风 RSS / Atom 简报（SWR 缓存 + 扩展端按需域名授权） =====
+
+function normalizeFeedUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed) || !isSafeUrl(trimmed)) return '';
+  return trimmed;
+}
+
+function getOriginPattern(feedUrl: string): string | null {
+  try {
+    const parsed = new URL(feedUrl);
+    return `${parsed.origin}/*`;
+  } catch {
+    return null;
+  }
+}
+
+export function readCachedFeedBriefing(rawFeedUrl: string): FeedBriefing | null {
+  const feedUrl = normalizeFeedUrl(rawFeedUrl);
+  if (!feedUrl) return null;
+  try {
+    const raw = localStorage.getItem(RSS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as FeedBriefing;
+    if (
+      !parsed ||
+      parsed.feedUrl !== feedUrl ||
+      !Array.isArray(parsed.items) ||
+      typeof parsed.updatedAt !== 'number'
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedFeedBriefing(briefing: FeedBriefing): void {
+  try {
+    localStorage.setItem(RSS_CACHE_KEY, JSON.stringify(briefing));
+  } catch {
+    // 忽略配额或隐私限制
+  }
+}
+
+export async function hasFeedOriginPermission(rawFeedUrl: string): Promise<boolean> {
+  const feedUrl = normalizeFeedUrl(rawFeedUrl);
+  if (!feedUrl) return false;
+  if (!isExtensionEnvironment() || typeof chrome === 'undefined' || !chrome.permissions?.contains) {
+    return true;
+  }
+  const origin = getOriginPattern(feedUrl);
+  if (!origin) return false;
+  try {
+    return Boolean(await chrome.permissions.contains({ origins: [origin] }));
+  } catch {
+    return false;
+  }
+}
+
+export async function requestFeedOriginPermission(rawFeedUrl: string): Promise<boolean> {
+  const feedUrl = normalizeFeedUrl(rawFeedUrl);
+  if (!feedUrl) return false;
+  if (!isExtensionEnvironment() || typeof chrome === 'undefined' || !chrome.permissions?.request) {
+    return true;
+  }
+  const origin = getOriginPattern(feedUrl);
+  if (!origin) return false;
+  try {
+    return Boolean(await chrome.permissions.request({ origins: [origin] }));
+  } catch {
+    return false;
+  }
+}
+
+function formatShortDate(raw: string): string {
+  if (!raw) return '';
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return '';
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${m}-${d}`;
+}
+
+function parseFeedXml(xmlText: string, feedUrl: string): FeedBriefing | null {
+  if (typeof DOMParser === 'undefined') return null;
+  try {
+    const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+    if (doc.querySelector('parsererror')) return null;
+
+    let defaultSource = '';
+    try {
+      defaultSource = new URL(feedUrl).hostname.replace(/^www\./, '');
+    } catch {
+      defaultSource = 'Feed';
+    }
+    const sourceTitle =
+      doc.querySelector('channel > title, feed > title')?.textContent?.trim() || defaultSource;
+
+    const items: FeedBriefItem[] = [];
+    const rssItems = Array.from(doc.querySelectorAll('channel > item, item'));
+    if (rssItems.length > 0) {
+      for (const el of rssItems) {
+        const title = el.querySelector('title')?.textContent?.trim() || '';
+        const link = el.querySelector('link')?.textContent?.trim() || '';
+        const pub =
+          el.querySelector('pubDate')?.textContent?.trim() ||
+          el.querySelector('dc\\:date, date')?.textContent?.trim() ||
+          '';
+        if (!title || !link || !isSafeUrl(link)) continue;
+        items.push({
+          title: title.slice(0, 120),
+          link,
+          publishedAt: formatShortDate(pub),
+          source: sourceTitle.slice(0, 28),
+        });
+        if (items.length >= 6) break;
+      }
+    } else {
+      const entries = Array.from(doc.querySelectorAll('feed > entry, entry'));
+      for (const el of entries) {
+        const title = el.querySelector('title')?.textContent?.trim() || '';
+        const linkEl =
+          el.querySelector('link[rel="alternate"][href]') || el.querySelector('link[href]');
+        const link = linkEl?.getAttribute('href')?.trim() || '';
+        const pub =
+          el.querySelector('published, updated')?.textContent?.trim() || '';
+        if (!title || !link || !isSafeUrl(link)) continue;
+        items.push({
+          title: title.slice(0, 120),
+          link,
+          publishedAt: formatShortDate(pub),
+          source: sourceTitle.slice(0, 28),
+        });
+        if (items.length >= 6) break;
+      }
+    }
+
+    return {
+      feedUrl,
+      source: sourceTitle.slice(0, 28),
+      items,
+      updatedAt: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchFeedBriefing(
+  rawFeedUrl: string,
+  outerSignal?: AbortSignal
+): Promise<{ briefing: FeedBriefing | null; needsPermission?: boolean; error?: string }> {
+  const feedUrl = normalizeFeedUrl(rawFeedUrl);
+  if (!feedUrl) return { briefing: null };
+
+  const cached = readCachedFeedBriefing(feedUrl);
+  if (cached && Date.now() - cached.updatedAt < RSS_CACHE_TTL_MS) {
+    return { briefing: cached };
+  }
+
+  const permitted = await hasFeedOriginPermission(feedUrl);
+  if (!permitted) {
+    return { briefing: cached, needsPermission: true };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { briefing: cached };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  const onOuterAbort = () => controller.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) {
+      clearTimeout(timer);
+      return { briefing: cached };
+    }
+    outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+
+  try {
+    const res = await fetch(feedUrl, {
+      headers: { Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml' },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { briefing: cached, error: `HTTP ${res.status}` };
+    }
+    const text = await res.text();
+    const parsed = parseFeedXml(text, feedUrl);
+    if (!parsed) {
+      return { briefing: cached, error: '无法解析订阅源格式' };
+    }
+    writeCachedFeedBriefing(parsed);
+    return { briefing: parsed };
+  } catch {
+    return { briefing: cached, error: '网络受限或订阅源不允许跨域访问' };
   } finally {
     clearTimeout(timer);
     if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);

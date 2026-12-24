@@ -96,13 +96,40 @@ export interface ObsidianSettings {
   dailyPath: string;
 }
 
+export type WallpaperSource = 'none' | 'local' | 'daily';
+export type WallpaperTexture = 'none' | 'grain' | 'dots' | 'paper';
+export type DailyWallpaperFrequency = 'daily' | 'manual';
+export type DockStyle = 'icon' | 'icon-label';
+export type ClockDisplayMode = 'both' | 'clock' | 'date';
+export type HeroFontFamily = 'sans' | 'serif' | 'mono' | 'custom';
+export type HeroFontWeight = 200 | 300 | 400 | 500;
+
+export interface WeatherSettings {
+  enabled: boolean;
+  city: string;
+  unit: 'c' | 'f';
+  display: 'both' | 'icon';
+}
+
 export interface WallpaperSettings {
   enabled: boolean;
+  source?: WallpaperSource;
   blur: number;
   dim: number;
+  brightness?: number;
+  fadeInMs?: number;
+  texture?: WallpaperTexture;
+  dailyFrequency?: DailyWallpaperFrequency;
+  dailyPhotoCredit?: string;
+  dailyPhotoDate?: string;
   updatedAt: number | null;
   accentColor?: string | null;
   isLightImage?: boolean;
+  hue?: number | null;
+  chroma?: number | null;
+  clockZoneLuma?: number | null;
+  scrimAlpha?: number | null;
+  polarity?: 'light' | 'dark' | null;
 }
 
 export interface CachedIconRecord {
@@ -131,9 +158,30 @@ export interface AppSettings {
   servicePanelCollapsed: boolean;
   customCss: string;
   githubUsername: string;
+  rssFeedUrl?: string;
   ambientSound: AmbientSoundSettings;
   showSearchByDefault?: boolean;
   greetingName?: string;
+  showDockShortcuts?: boolean;
+  openLinksInNewTab?: boolean;
+  dockRadius?: number;
+  dockMaxItems?: number;
+  dockStyle?: DockStyle;
+  showClock?: boolean;
+  clockHour12?: boolean;
+  clockShowSeconds?: boolean;
+  clockScale?: number;
+  clockDisplay?: ClockDisplayMode;
+  showGreeting?: boolean;
+  greetingScale?: number;
+  weather?: WeatherSettings;
+  fontFamily?: HeroFontFamily;
+  customFontFamily?: string;
+  fontWeight?: HeroFontWeight;
+  textShadowStrength?: number;
+  tabTitle?: string;
+  hideCornerIcons?: boolean;
+  showAllSettings?: boolean;
 }
 
 export interface WorkbenchState {

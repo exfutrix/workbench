@@ -25,14 +25,16 @@
 
   let dockItems = $derived.by(() => {
     const all = store.getDockShortcuts();
-    return isNarrow ? all.slice(0, 6) : all;
+    return isNarrow ? all.slice(0, Math.min(6, all.length)) : all;
   });
+  let showLabels = $derived(store.data.settings.dockStyle === 'icon-label');
 
   function handleShortcutClick(e: MouseEvent, item: ShortcutItem) {
     e.preventDefault();
     const useAlt = e.ctrlKey && e.shiftKey && Boolean(item.altUrl);
     const targetUrl = useAlt ? item.altUrl! : item.url;
-    const newTab = e.ctrlKey || e.metaKey;
+    const newTab =
+      e.ctrlKey || e.metaKey || Boolean(store.data.settings.openLinksInNewTab);
     store.openUrl(targetUrl, { newTab, shortcutId: item.id });
   }
 
@@ -90,6 +92,7 @@
 <aside class="dock-wrap" aria-label="桌面快捷方式">
   <div
     class="dock-bar"
+    class:has-labels={showLabels}
     role="toolbar"
     tabindex="-1"
     aria-label="常用快捷方式"
@@ -102,7 +105,9 @@
         onclick={(e) => handleShortcutClick(e, item)}
         oncontextmenu={(e) => handleShortcutContext(e, item)}
       >
-        <span class="dock-tooltip" aria-hidden="true">{item.title}</span>
+        {#if !showLabels}
+          <span class="dock-tooltip" aria-hidden="true">{item.title}</span>
+        {/if}
         <span class="dock-icon dock-squircle">
           <AppBrandIcon
             title={item.title}
@@ -118,6 +123,9 @@
             size={24}
           />
         </span>
+        {#if showLabels}
+          <span class="dock-label">{item.title}</span>
+        {/if}
       </a>
     {/each}
   </div>
@@ -128,10 +136,20 @@
     position: fixed;
     left: 50%;
     bottom: clamp(22px, 3.6vh, 36px);
-    transform: translateX(-50%);
+    transform: translate3d(-50%, 0, 0);
     z-index: 40;
     pointer-events: none;
     max-width: calc(100vw - 32px);
+    animation: dock-micro-shift 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  @keyframes dock-micro-shift {
+    from {
+      transform: translate3d(-50%, 12px, 0);
+    }
+    to {
+      transform: translate3d(-50%, 0, 0);
+    }
   }
 
   /* Bonjourr 纯净无底托悬浮快捷图标列 */
@@ -151,21 +169,39 @@
 
   .dock-item.dock-shortcut {
     position: relative;
-    width: 46px;
-    height: 46px;
+    min-width: 46px;
+    min-height: 46px;
     flex-shrink: 0;
     display: inline-flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 5px;
     text-decoration: none;
-    border-radius: 13px;
+    border-radius: var(--dock-radius, 13px);
     outline: none;
+  }
+
+  .dock-label {
+    max-width: 62px;
+    font-size: 0.6875rem;
+    font-weight: 400;
+    line-height: 1.2;
+    color: var(--fg-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  :global(:root[data-wallpaper='on']) .dock-label {
+    color: var(--fg-on-wallpaper-sub);
+    text-shadow: var(--wallpaper-text-shadow);
   }
 
   .dock-icon.dock-squircle {
     width: 46px;
     height: 46px;
-    border-radius: 13px;
+    border-radius: var(--dock-radius, 13px);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -291,6 +327,10 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .dock-wrap {
+      animation: none !important;
+    }
+
     .dock-icon.dock-squircle,
     .dock-tooltip {
       transition: none !important;

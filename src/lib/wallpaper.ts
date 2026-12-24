@@ -1,8 +1,10 @@
+import { todayIsoDate } from './defaults';
 import {
   clearWallpaperBlobs,
   getWallpaperBlob,
   putWallpaperBlob,
 } from './storage';
+import type { WallpaperPaletteMeta } from './wallpaperColor';
 
 const MAX_WIDTH = 1920;
 const MAX_HEIGHT = 1080;
@@ -145,6 +147,53 @@ export function extractSafeAccentFromCanvas(canvas: HTMLCanvasElement): string |
   return analyzeWallpaperFromCanvas(canvas).accentColor;
 }
 
+async function bakeWallpaperBlob(blob: Blob): Promise<{
+  ok: boolean;
+  error?: string;
+  accentColor?: string | null;
+  isLightImage?: boolean;
+  palette?: WallpaperPaletteMeta;
+}> {
+  const decoded = await decodeImage(blob);
+  let targetW = decoded.width;
+  let targetH = decoded.height;
+  const scale = Math.min(1, MAX_WIDTH / targetW, MAX_HEIGHT / targetH);
+  targetW = Math.max(1, Math.round(targetW * scale));
+  targetH = Math.max(1, Math.round(targetH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    decoded.dispose();
+    return { ok: false, error: '浏览器不支持 Canvas 渲染' };
+  }
+  ctx.drawImage(decoded.source, 0, 0, targetW, targetH);
+  decoded.dispose();
+
+  const { extractWallpaperPalette } = await import('./wallpaperColor');
+  const palette = extractWallpaperPalette(canvas);
+  const rawBlob = await canvasToBlob(canvas, 0.88);
+  await clearWallpaperBlobs();
+  const stored = await putWallpaperBlob({
+    id: 'raw',
+    blob: rawBlob,
+    meta: palette,
+    updatedAt: Date.now(),
+  });
+  if (!stored) {
+    return { ok: false, error: '本地存储空间不足，壁纸保存失败' };
+  }
+
+  return {
+    ok: true,
+    accentColor: palette.accentColor,
+    isLightImage: palette.polarity === 'light',
+    palette,
+  };
+}
+
 export async function processAndBakeWallpaper(
   file: File,
   _blur = 0,
@@ -154,6 +203,7 @@ export async function processAndBakeWallpaper(
   error?: string;
   accentColor?: string | null;
   isLightImage?: boolean;
+  palette?: WallpaperPaletteMeta;
 }> {
   if (!file.type.startsWith('image/')) {
     return { ok: false, error: '请选择图片文件（JPG / PNG / WebP）' };
@@ -163,39 +213,125 @@ export async function processAndBakeWallpaper(
   }
 
   try {
-    const decoded = await decodeImage(file);
-    let targetW = decoded.width;
-    let targetH = decoded.height;
-    const scale = Math.min(1, MAX_WIDTH / targetW, MAX_HEIGHT / targetH);
-    targetW = Math.max(1, Math.round(targetW * scale));
-    targetH = Math.max(1, Math.round(targetH * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      decoded.dispose();
-      return { ok: false, error: '浏览器不支持 Canvas 渲染' };
-    }
-    ctx.drawImage(decoded.source, 0, 0, targetW, targetH);
-    decoded.dispose();
-
-    const { accentColor, isLightImage } = analyzeWallpaperFromCanvas(canvas);
-    const rawBlob = await canvasToBlob(canvas, 0.88);
-    await clearWallpaperBlobs();
-    const stored = await putWallpaperBlob({
-      id: 'raw',
-      blob: rawBlob,
-      updatedAt: Date.now(),
-    });
-    if (!stored) {
-      return { ok: false, error: '本地存储空间不足，壁纸保存失败' };
-    }
-
-    return { ok: true, accentColor, isLightImage };
+    return await bakeWallpaperBlob(file);
   } catch {
     return { ok: false, error: '壁纸解码或保存失败，请换一张图片重试' };
+  }
+}
+
+interface PicsumItem {
+  id: string;
+  author?: string;
+  width?: number;
+  height?: number;
+}
+
+function daySeedNumber(isoDate: string): number {
+  let hash = 0;
+  for (let i = 0; i < isoDate.length; i++) {
+    hash = (hash * 31 + isoDate.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = 9000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function tryFetchPicsumPhoto(
+  isoDate: string,
+  forceRefresh: boolean
+): Promise<{ blob: Blob; credit: string } | null> {
+  const seed = daySeedNumber(isoDate);
+  const page = forceRefresh ? 1 + Math.floor(Math.random() * 25) : 1 + (seed % 10);
+  const listRes = await fetchWithTimeout(
+    `https://picsum.photos/v2/list?page=${page}&limit=30`,
+    9000
+  );
+  if (!listRes.ok) return null;
+  const list = (await listRes.json()) as PicsumItem[];
+  const landscape = Array.isArray(list)
+    ? list.filter((it) => it && it.id && (it.width ?? 16) >= (it.height ?? 9) * 1.2)
+    : [];
+  const pool = landscape.length > 0 ? landscape : list;
+  if (!Array.isArray(pool) || pool.length === 0) return null;
+  const idx = forceRefresh ? Math.floor(Math.random() * pool.length) : seed % pool.length;
+  const chosen = pool[idx];
+  const imgRes = await fetchWithTimeout(
+    `https://picsum.photos/id/${encodeURIComponent(chosen.id)}/1920/1080`,
+    9000
+  );
+  if (!imgRes.ok) return null;
+  const blob = await imgRes.blob();
+  if (!blob.type.startsWith('image/') || blob.size < 1024) return null;
+  return {
+    blob,
+    credit: (chosen.author || 'Picsum').trim().slice(0, 60),
+  };
+}
+
+async function tryFetchWikimediaPhoto(
+  isoDate: string
+): Promise<{ blob: Blob; credit: string } | null> {
+  const [y, m, d] = isoDate.split('-');
+  if (!y || !m || !d) return null;
+  const res = await fetchWithTimeout(
+    `https://api.wikimedia.org/feed/v1/wikipedia/en/featured/${y}/${m}/${d}`,
+    9000
+  );
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    image?: {
+      image?: { source?: string };
+      artist?: { text?: string };
+    };
+  };
+  const src = json.image?.image?.source;
+  if (!src || !src.startsWith('https://')) return null;
+  const imgRes = await fetchWithTimeout(src, 9000);
+  if (!imgRes.ok) return null;
+  const blob = await imgRes.blob();
+  if (!blob.type.startsWith('image/') || blob.size < 1024) return null;
+  const credit = (json.image?.artist?.text || 'Wikimedia Commons').trim().slice(0, 60);
+  return { blob, credit };
+}
+
+export async function fetchAndBakeDailyWallpaper(options?: {
+  forceRefresh?: boolean;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  credit?: string;
+  date?: string;
+  accentColor?: string | null;
+  isLightImage?: boolean;
+  palette?: WallpaperPaletteMeta;
+}> {
+  const isoDate = todayIsoDate();
+  const forceRefresh = Boolean(options?.forceRefresh);
+  try {
+    let fetched = await tryFetchPicsumPhoto(isoDate, forceRefresh).catch(() => null);
+    if (!fetched) {
+      fetched = await tryFetchWikimediaPhoto(isoDate).catch(() => null);
+    }
+    if (!fetched) {
+      return { ok: false, error: '当前离线或图源暂不可达，已保留本地缓存' };
+    }
+    const baked = await bakeWallpaperBlob(fetched.blob);
+    if (!baked.ok) return baked;
+    return {
+      ...baked,
+      credit: fetched.credit,
+      date: isoDate,
+    };
+  } catch {
+    return { ok: false, error: '当前离线或图源暂不可达，已保留本地缓存' };
   }
 }
 

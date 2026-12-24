@@ -30,11 +30,11 @@ body {
 /* 冰川光学 / 液态玻璃（Liquid Glass）统一 Token */
 :root,
 :root[data-theme='atmosphere'] {
-  --glass-bg: oklch(1 0 0 / 0.70);
+  --glass-bg: var(--glass-surface);
   --glass-bg-hover: oklch(1 0 0 / 0.82);
   --glass-blur: blur(22px) saturate(1.75) brightness(1.04);
   --glass-pill-blur: var(--glass-blur);
-  --glass-border: 1px solid oklch(0.84 0.018 242 / 0.48);
+  --glass-border: 1px solid var(--glass-border-color);
   --glass-border-hover: oklch(0.80 0.022 242 / 0.58);
   --glass-specular:
     inset 0 1px 0 oklch(1 0 0 / 0.72),
@@ -59,10 +59,10 @@ body {
 
 /* 有壁纸态 · 浅色高透液态玻璃（兼顾通透折射与清晰文字对比度） */
 :root[data-wallpaper='on']:not([data-theme='dark']) {
-  --glass-bg: oklch(1 0 0 / 0.50);
-  --glass-bg-hover: oklch(1 0 0 / 0.62);
+  --glass-bg: var(--glass-surface);
+  --glass-bg-hover: color-mix(in oklch, oklch(1 0 0 / 0.64) 86%, var(--accent-adaptive));
   --glass-pill-blur: var(--glass-blur) url(#wb-liquid-refract);
-  --glass-border: 1px solid oklch(1 0 0 / 0.46);
+  --glass-border: 1px solid var(--glass-border-color);
   --glass-border-hover: 1px solid oklch(1 0 0 / 0.64);
   --glass-shadow: var(--glass-specular), 0 1px 2px rgba(8, 14, 28, 0.14), 0 6px 16px -4px rgba(8, 14, 28, 0.14), 0 22px 48px -16px rgba(8, 14, 28, 0.24);
   --glass-shadow-hover: var(--glass-specular-hover), 0 1px 3px rgba(8, 14, 28, 0.18), 0 8px 20px -4px rgba(8, 14, 28, 0.18), 0 26px 54px -14px rgba(8, 14, 28, 0.30);
@@ -70,11 +70,11 @@ body {
 
 /* 有壁纸态 · 深色高透液态玻璃（补微弱冷亮底托提升分层） */
 :root[data-theme='dark'][data-wallpaper='on'] {
-  --glass-bg: oklch(0.22 0.018 258 / 0.56);
-  --glass-bg-hover: oklch(0.26 0.018 258 / 0.66);
+  --glass-bg: var(--glass-surface);
+  --glass-bg-hover: color-mix(in oklch, oklch(0.26 0.018 var(--wp-hue, 258) / 0.66) 84%, var(--accent-adaptive));
   --glass-blur: blur(22px) saturate(1.6) brightness(0.96);
   --glass-pill-blur: var(--glass-blur) url(#wb-liquid-refract);
-  --glass-border: 1px solid oklch(1 0 0 / 0.18);
+  --glass-border: 1px solid var(--glass-border-color);
   --glass-border-hover: 1px solid oklch(1 0 0 / 0.30);
   --glass-specular: inset 0 1px 0 oklch(1 0 0 / 0.38), inset 1px 0 0 oklch(1 0 0 / 0.18), inset 0 -1px 0 oklch(1 0 0 / 0.08);
   --glass-specular-hover: inset 0 1px 0 oklch(1 0 0 / 0.50), inset 1px 0 0 oklch(1 0 0 / 0.26), inset 0 -1px 0 oklch(1 0 0 / 0.10);
@@ -253,22 +253,87 @@ textarea {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: blur(var(--wp-blur, 0px));
+  filter: blur(var(--wp-blur, 0px)) brightness(var(--wp-brightness, 1));
   transform: scale(var(--wp-scale, 1));
   transition:
-    filter 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    filter var(--wp-fade-ms, 280ms) cubic-bezier(0.22, 1, 0.36, 1),
+    transform var(--wp-fade-ms, 280ms) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root[data-launchpad='on'] .wb-wallpaper-img {
-  filter: blur(max(26px, var(--wp-blur, 0px)));
+  filter: blur(max(26px, var(--wp-blur, 0px))) brightness(var(--wp-brightness, 1));
   transform: scale(1.08);
+}
+
+:root[data-spatial-layer='dashboard'] .wb-wallpaper-img {
+  filter: blur(max(18px, var(--wp-blur, 0px))) brightness(var(--wp-brightness, 1));
+  transform: scale(1.05);
+}
+
+.wb-wallpaper-texture {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.wb-wallpaper-texture[data-texture='grain'] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.085;
+  mix-blend-mode: overlay;
+}
+
+.wb-wallpaper-texture[data-texture='dots'] {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1px);
+  background-size: 16px 16px;
+  opacity: 0.35;
+}
+
+.wb-wallpaper-texture[data-texture='paper'] {
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 248, 232, 0.03) 0px,
+      rgba(255, 248, 232, 0.03) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
+  opacity: 0.07;
+}
+
+.wp-credit {
+  position: fixed;
+  left: 22px;
+  bottom: 24px;
+  z-index: 45;
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: var(--fg-on-wallpaper-sub, var(--fg-muted));
+  opacity: 0.74;
+  text-shadow: var(--wallpaper-text-shadow, none);
+  pointer-events: none;
+  user-select: none;
+  max-width: 45vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-spatial-layer='dashboard'] .wb-wallpaper-scrim {
+  background-color: rgba(6, 10, 20, 0.24);
 }
 
 .wb-wallpaper-scrim {
   position: fixed;
   inset: 0;
   background:
+    radial-gradient(
+      ellipse 68% 48% at 50% 34%,
+      rgba(6, 10, 20, var(--wp-scrim-alpha, 0)) 0%,
+      rgba(6, 10, 20, calc(var(--wp-scrim-alpha, 0) * 0.45)) 52%,
+      transparent 84%
+    ),
     radial-gradient(
       ellipse 88% 82% at 50% 42%,
       rgba(8, 12, 22, calc(var(--wp-dim, 0.18) * 0.62)) 0%,

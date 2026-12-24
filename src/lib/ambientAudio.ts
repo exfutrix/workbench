@@ -5,7 +5,7 @@ interface TrackNode {
   gain: GainNode;
 }
 
-const FADE_SEC = 0.28;
+const FADE_SEC = 0.3;
 const LOOP_CROSSFADE_SEC = 0.1;
 
 let ctx: AudioContext | null = null;
@@ -241,9 +241,11 @@ export async function setTrackVolume(
   const existing = activeTracks.get(id);
   if (existing) {
     masterGain.gain.cancelScheduledValues(now);
-    masterGain.gain.setTargetAtTime(1, now, 0.05);
+    masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), now);
+    masterGain.gain.linearRampToValueAtTime(1, now + FADE_SEC);
     existing.gain.gain.cancelScheduledValues(now);
-    existing.gain.gain.setTargetAtTime(targetGain, now, 0.06);
+    existing.gain.gain.setValueAtTime(Math.max(0.0001, existing.gain.gain.value), now);
+    existing.gain.gain.linearRampToValueAtTime(targetGain, now + FADE_SEC);
     return true;
   }
 
@@ -263,7 +265,8 @@ export async function setTrackVolume(
   if (raceExisting) {
     const t = ctx.currentTime;
     raceExisting.gain.gain.cancelScheduledValues(t);
-    raceExisting.gain.gain.setTargetAtTime(finalGain, t, 0.06);
+    raceExisting.gain.gain.setValueAtTime(Math.max(0.0001, raceExisting.gain.gain.value), t);
+    raceExisting.gain.gain.linearRampToValueAtTime(finalGain, t + FADE_SEC);
     return true;
   }
 
@@ -403,6 +406,10 @@ export async function playFocusCompleteChime(): Promise<void> {
   } catch {
     // 受限/Headless 环境静默降级
   }
+}
+
+export function isAudioPlaying(): boolean {
+  return activeTracks.size > 0;
 }
 
 export function disposeAll(): void {

@@ -14,6 +14,7 @@
   import AudioLines from 'lucide-svelte/icons/audio-lines';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import { popSoft } from '$lib/motion';
+  import { spatial } from '$lib/state/spatial.svelte';
   import { store } from '$lib/store.svelte';
   import type { SoundId } from '$lib/types';
   import type RainOverlayType from './RainOverlay.svelte';
@@ -58,8 +59,9 @@
   ];
 
   function restoreTitle(): void {
-    if (typeof document !== 'undefined' && document.title !== ORIGINAL_TITLE) {
-      document.title = ORIGINAL_TITLE;
+    const base = (store.data.settings.tabTitle || '').trim() || ORIGINAL_TITLE;
+    if (typeof document !== 'undefined' && document.title !== base) {
+      document.title = base;
     }
   }
 
@@ -105,16 +107,20 @@
   type AmbientModule = typeof import('$lib/ambientAudio');
   let audioMod: AmbientModule | null = null;
   let mixerOpen = $state(false);
+  let mixerRevealed = $state(false);
   let isPlaying = $state(false);
   let loadingTrack = $state<SoundId | null>(null);
   let mixerWrapEl = $state<HTMLDivElement | null>(null);
   let audioSeq = 0;
+  let lastFocusReqId = 0;
+  let lastAudioReqId = 0;
 
   let draft = $state('');
   let now = $state(new Date());
 
-  // 专注态内置轻量番茄钟（仅存在于 Layer 0，不影响启动页/工作台）
+  // 专注态内置轻量番茄钟（支持任意自定义分钟数，仅存在于专注层）
   let pomoPreset = $state<25 | 45>(25);
+  let pomoTotalSeconds = $state(25 * 60);
   let pomoRemaining = $state(25 * 60);
   let pomoRunning = $state(false);
 
@@ -166,6 +172,7 @@
       if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         e.stopPropagation();
+        mixerRevealed = true;
         if (hasConfiguredTracks) {
           void toggleMuteAll();
         } else {
@@ -245,7 +252,60 @@
     return `${mins}:${secs}`;
   });
 
-  let isPomoDirty = $derived(pomoRemaining < pomoPreset * 60);
+  $effect(() => {
+    spatial.audioPlaying = isPlaying;
+  });
+
+  // 响应外部命令（如 > focus 15）原位启动指定时长倒计时与环境音景
+  $effect(() => {
+    const req = spatial.focusRequest;
+    if (!req || req.id === lastFocusReqId) return;
+    lastFocusReqId = req.id;
+    const totalSec = Math.max(60, Math.min(180 * 60, Math.round(req.minutes * 60)));
+    pomoTotalSeconds = totalSec;
+    pomoRemaining = totalSec;
+    if (req.minutes === 25 || req.minutes === 45) {
+      pomoPreset = req.minutes;
+    }
+    pomoRunning = req.autoStart;
+    if (req.wakeAudio) {
+      const configured = SOUND_LIST.some(
+        (s) => (store.data.settings.ambientSound?.tracks?.[s.id] ?? 0) > 0
+      );
+      if (!configured) {
+        store.setAmbientTracks(SCENE_PRESETS[0].tracks, true);
+      }
+      const seq = ++audioSeq;
+      void ensureAudioModule().then(async (mod) => {
+        if (!mod || seq !== audioSeq) return;
+        const ok = await mod.syncActiveTracks(store.data.settings.ambientSound.tracks);
+        if (seq !== audioSeq) return;
+        if (ok) {
+          isPlaying = true;
+          store.setAmbientMuted(false);
+        }
+      });
+    }
+  });
+
+  // 响应外部音频指令（如 > mix / > mute）保持混音状态同步
+  $effect(() => {
+    const req = spatial.audioRequest;
+    if (!req || req.id === lastAudioReqId) return;
+    lastAudioReqId = req.id;
+    if (req.action === 'mute') {
+      pauseAmbientPlayback();
+      return;
+    }
+    if (req.action === 'mix') {
+      void ensureAudioModule().then((mod) => {
+        if (mod) isPlaying = mod.isAudioPlaying();
+      });
+    }
+  });
+
+  let isPomoDirty = $derived(pomoRemaining < pomoTotalSeconds);
+  let showCountdownHero = $derived(pomoRunning || isPomoDirty);
 
   $effect(() => {
     if (!pomoRunning) {
@@ -260,7 +320,7 @@
     const tick = setInterval(() => {
       if (pomoRemaining <= 1) {
         pomoRunning = false;
-        pomoRemaining = pomoPreset * 60;
+        pomoRemaining = pomoTotalSeconds;
         pauseAmbientPlayback();
         void ensureAudioModule().then((mod) => mod?.playFocusCompleteChime());
         restoreTitle();
@@ -413,6 +473,7 @@
 
   function selectPomoPreset(mins: 25 | 45) {
     pomoPreset = mins;
+    pomoTotalSeconds = mins * 60;
     pomoRunning = false;
     pomoRemaining = mins * 60;
     pauseAmbientPlayback();
@@ -428,7 +489,7 @@
 
   function resetPomodoro() {
     pomoRunning = false;
-    pomoRemaining = pomoPreset * 60;
+    pomoRemaining = pomoTotalSeconds;
     pauseAmbientPlayback();
     restoreTitle();
   }
@@ -489,10 +550,18 @@
   {#if RainOverlayComp}
     <RainOverlayComp active={shouldShowRain} intensity={effectiveRainIntensity} />
   {/if}
-  <div class="focus-clock-time tabular" aria-label={`当前时间 ${timeText}`}>
-    {timeText}
+  <div
+    class="focus-clock-time tabular"
+    class:is-countdown={showCountdownHero}
+    aria-label={showCountdownHero ? `倒计时 ${pomoText}` : `当前时间 ${timeText}`}
+  >
+    {showCountdownHero ? pomoText : timeText}
   </div>
   <div class="focus-date-row">
+    {#if showCountdownHero}
+      <span class="tabular">{timeText}</span>
+      <span class="meta-sep" aria-hidden="true">·</span>
+    {/if}
     <span>{dateText}</span>
     <span class="meta-sep" aria-hidden="true">·</span>
     <span>{greeting}</span>
@@ -558,7 +627,28 @@
     {/if}
   </div>
 
-  <!-- 极简毛玻璃环境音景胶囊 + 悬浮 7 轨实录混音面板 -->
+  <button
+    type="button"
+    class="btn btn-ghost focus-exit"
+    onclick={() => store.toggleFocusMode(false)}
+  >
+    <ArrowLeft size={14} strokeWidth={1.75} />
+    <span>恢复启动页</span>
+  </button>
+</section>
+
+<!-- 底部热区渐进式显现：默认完全隐去，悬停底部热区或按 M 滑出 -->
+<div
+  class="ambient-dock-zone"
+  class:is-revealed={mixerOpen || mixerRevealed}
+  data-hotzone-revealed={mixerOpen || mixerRevealed ? 'on' : 'off'}
+  role="region"
+  aria-label="环境音景控制区"
+  onmouseenter={() => (mixerRevealed = true)}
+  onmouseleave={() => {
+    if (!mixerOpen) mixerRevealed = false;
+  }}
+>
   <div class="ambient-wrap" bind:this={mixerWrapEl}>
     <div
       class="ambient-bar"
@@ -572,7 +662,10 @@
         aria-expanded={mixerOpen}
         aria-label="打开环境音景混音台"
         title="环境音景混音台 (M 静音/恢复)"
-        onclick={() => (mixerOpen = !mixerOpen)}
+        onclick={() => {
+          mixerRevealed = true;
+          mixerOpen = !mixerOpen;
+        }}
       >
         <AudioLines size={13} strokeWidth={1.85} />
         <span>{capsuleSummary}</span>
@@ -744,16 +837,7 @@
       </div>
     {/if}
   </div>
-
-  <button
-    type="button"
-    class="btn btn-ghost focus-exit"
-    onclick={() => store.toggleFocusMode(false)}
-  >
-    <ArrowLeft size={14} strokeWidth={1.75} />
-    <span>恢复启动页</span>
-  </button>
-</section>
+</div>
 
 <style>
   .focus-layer {
@@ -773,13 +857,31 @@
 
   .focus-clock-time {
     font-family: var(--font-display);
-    font-size: clamp(4rem, 7vw, 5.4rem);
-    font-weight: 350;
-    line-height: 1.02;
-    letter-spacing: -0.04em;
+    font-size: clamp(4.8rem, 8.6vw, 6.8rem);
+    font-weight: 300;
+    line-height: 0.98;
+    letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
     color: var(--fg-primary);
     user-select: none;
+    transform: translate3d(0, 0, 0) scale(1);
+    transform-origin: center center;
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: focus-clock-morph 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .focus-clock-time.is-countdown {
+    transform: translate3d(0, 0, 0) scale(1.06);
+    letter-spacing: -0.03em;
+  }
+
+  @keyframes focus-clock-morph {
+    from {
+      transform: translate3d(0, 0, 0) scale(0.96);
+    }
+    to {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
   }
 
   .focus-date-row {
@@ -944,27 +1046,62 @@
     color: var(--fg-primary);
   }
 
-  /* 环境音景胶囊 + 悬浮 7 轨混音面板 */
+  /* 底部热区渐进式显现混音控制条（零父级 opacity 动画，杜绝毛玻璃闪透） */
+  .ambient-dock-zone {
+    position: fixed;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    z-index: 55;
+    padding: 26px 20px max(20px, env(safe-area-inset-bottom, 0px));
+    max-width: 100vw;
+    display: flex;
+    justify-content: center;
+  }
+
   .ambient-wrap {
     position: relative;
     z-index: 50;
-    margin-top: 12px;
     display: inline-flex;
     justify-content: center;
   }
 
   .ambient-bar {
-    height: 32px;
-    padding: 0 5px;
+    height: 34px;
+    padding: 0 6px;
     border-radius: var(--r-pill);
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    background: var(--glass-bg);
+    background: var(--glass-surface, var(--glass-bg));
     backdrop-filter: var(--glass-pill-blur);
     -webkit-backdrop-filter: var(--glass-pill-blur);
     border: var(--glass-border);
     box-shadow: var(--glass-pill-shadow);
+    transform: translate3d(0, 0, 0);
+    transition:
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .ambient-bar > * {
+    transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @media (hover: hover) {
+    .ambient-dock-zone:not(:hover):not(:focus-within):not(.is-revealed) .ambient-bar {
+      transform: translate3d(0, 12px, 0);
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    .ambient-dock-zone:not(:hover):not(:focus-within):not(.is-revealed) .ambient-bar > * {
+      opacity: 0;
+    }
   }
 
   :global(:root[data-wallpaper='on']) .pomo-capsule,
@@ -1105,7 +1242,7 @@
 
   .mixer-popover {
     width: min(350px, calc(100vw - 32px));
-    max-height: min(420px, calc(100dvh - 110px));
+    max-height: min(410px, calc(100dvh - 120px - env(safe-area-inset-bottom, 0px)));
     overflow-y: auto;
     padding: 10px 14px 9px;
     border-radius: 20px;
@@ -1351,5 +1488,14 @@
   .focus-exit {
     margin-top: 18px;
     font-size: 0.8125rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .focus-clock-time,
+    .ambient-bar,
+    .ambient-bar > * {
+      animation: none !important;
+      transition: none !important;
+    }
   }
 </style>

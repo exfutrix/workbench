@@ -63,6 +63,14 @@ type SyncPayloadData = {
     WorkbenchState['settings'],
     'wallpaper' | 'activeGroupId' | 'focusMode' | 'activeView'
   >;
+  wallpaperMeta?: {
+    hue?: number | null;
+    chroma?: number | null;
+    clockZoneLuma?: number | null;
+    scrimAlpha?: number | null;
+    polarity?: 'light' | 'dark' | null;
+    accentColor?: string | null;
+  };
   updatedAt: number;
 };
 
@@ -168,12 +176,17 @@ export async function saveSyncCredentials(
 
 export function stripForSync(state: WorkbenchState): SyncPayloadData {
   const {
-    wallpaper: _wp,
+    wallpaper,
     activeGroupId: _ag,
     focusMode: _fm,
     activeView: _av,
     ...portableSettings
   } = state.settings;
+  const hasWallpaperMeta =
+    wallpaper.hue !== undefined ||
+    wallpaper.chroma !== undefined ||
+    wallpaper.clockZoneLuma !== undefined ||
+    Boolean(wallpaper.accentColor);
 
   return {
     version: 3,
@@ -201,11 +214,24 @@ export function stripForSync(state: WorkbenchState): SyncPayloadData {
     settings: {
       ...portableSettings,
       obsidian: { ...portableSettings.obsidian },
+      weather: portableSettings.weather ? { ...portableSettings.weather } : undefined,
       ambientSound: {
         muted: portableSettings.ambientSound.muted,
         tracks: { ...portableSettings.ambientSound.tracks },
       },
     },
+    ...(hasWallpaperMeta
+      ? {
+          wallpaperMeta: {
+            hue: wallpaper.hue ?? null,
+            chroma: wallpaper.chroma ?? null,
+            clockZoneLuma: wallpaper.clockZoneLuma ?? null,
+            scrimAlpha: wallpaper.scrimAlpha ?? 0,
+            polarity: wallpaper.polarity ?? null,
+            accentColor: wallpaper.accentColor ?? null,
+          },
+        }
+      : {}),
     updatedAt: state.updatedAt,
   };
 }

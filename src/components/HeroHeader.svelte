@@ -2,12 +2,16 @@
   import Plus from 'lucide-svelte/icons/plus';
   import X from 'lucide-svelte/icons/x';
   import { popSoft } from '$lib/motion';
-  import { ensurePinyinMatcher, isPinyinReady, searchPalette } from '$lib/search';
-  import { executePaletteItem } from '$lib/searchActions';
   import { isExtensionEnvironment } from '$lib/storage';
   import { store } from '$lib/store.svelte';
   import type { PaletteItem } from '$lib/types';
   import type SearchDropdownListType from './SearchDropdownList.svelte';
+
+  import type { WeatherSnapshot } from '$lib/weather';
+
+  type SearchMod = typeof import('$lib/search');
+  type SearchActionsMod = typeof import('$lib/searchActions');
+  type WeatherMod = typeof import('$lib/weather');
 
   interface Props {
     onAddShortcut: () => void;
@@ -17,6 +21,9 @@
   let { onAddShortcut, onRunCommand }: Props = $props();
 
   let now = $state(new Date());
+  let weatherData = $state<WeatherSnapshot | null>(null);
+  let weatherMod: WeatherMod | null = null;
+  let weatherSeq = 0;
   let query = $state('');
   let activeIndex = $state(0);
   let dropdownOpen = $state(false);
@@ -26,17 +33,38 @@
   let teleportCanPrompt = $state(false);
   let teleportSeq = 0;
   let teleportDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let pinyinReady = $state(isPinyinReady());
+  let pinyinReady = $state(false);
+  let searchMod = $state<SearchMod | null>(null);
+  let searchActionsMod: SearchActionsMod | null = null;
   let DropdownComp = $state<typeof SearchDropdownListType | null>(null);
   let dropdownLoading: Promise<void> | null = null;
   let isNarrow = $state(false);
   let inputEl = $state<HTMLInputElement | null>(null);
   let wrapEl = $state<HTMLDivElement | null>(null);
 
+  function ensureSearchModules(): Promise<void> {
+    if (searchMod && searchActionsMod) return Promise.resolve();
+    return Promise.all([
+      searchMod ? Promise.resolve(searchMod) : import('$lib/search'),
+      searchActionsMod ? Promise.resolve(searchActionsMod) : import('$lib/searchActions'),
+    ]).then(([sMod, aMod]) => {
+      searchMod = sMod;
+      searchActionsMod = aMod;
+      if (sMod.isPinyinReady()) pinyinReady = true;
+    });
+  }
+
   function warmPinyin(): void {
     if (pinyinReady) return;
-    void ensurePinyinMatcher().then((ok) => {
-      if (ok) pinyinReady = true;
+    void ensureSearchModules().then(() => {
+      if (!searchMod) return;
+      if (searchMod.isPinyinReady()) {
+        pinyinReady = true;
+        return;
+      }
+      void searchMod.ensurePinyinMatcher().then((ok) => {
+        if (ok) pinyinReady = true;
+      });
     });
   }
 
@@ -61,9 +89,16 @@
 
   function ensureDropdown(): void {
     warmPinyin();
-    if (DropdownComp || dropdownLoading) return;
-    dropdownLoading = import('./SearchDropdownList.svelte').then((mod) => {
-      DropdownComp = mod.default;
+    if (DropdownComp && searchMod && searchActionsMod) return;
+    if (dropdownLoading) return;
+    dropdownLoading = Promise.all([
+      DropdownComp
+        ? Promise.resolve(null)
+        : import('./SearchDropdownList.svelte').then((mod) => {
+            DropdownComp = mod.default;
+          }),
+      ensureSearchModules(),
+    ]).then(() => {
       dropdownLoading = null;
     });
   }
@@ -183,8 +218,9 @@
   let searchResult = $derived.by(() => {
     const _py = pinyinReady;
     void _py;
-    return hasQuery
-      ? searchPalette(
+    const sMod = searchMod;
+    return hasQuery && sMod
+      ? sMod.searchPalette(
           query,
           store.data.groups,
           store.data.shortcuts,
@@ -311,12 +347,21 @@
   }
 
   function handleExecute(item: PaletteItem | null, useAlt = false, newTab = false): void {
-    executePaletteItem(item, {
-      useAlt,
-      newTab,
-      onDone: () => closeSearch(),
-      onRunCommand,
-    });
+    if (!item) return;
+    const run = (mod: SearchActionsMod) =>
+      mod.executePaletteItem(item, {
+        useAlt,
+        newTab,
+        onDone: () => closeSearch(),
+        onRunCommand,
+      });
+    if (searchActionsMod) {
+      run(searchActionsMod);
+    } else {
+      void ensureSearchModules().then(() => {
+        if (searchActionsMod) run(searchActionsMod);
+      });
+    }
   }
 
   function handleInputKeydown(e: KeyboardEvent): void {
@@ -377,16 +422,68 @@
     }
   }
 
+  $effect(() => {
+    const wx = store.data.settings.weather;
+    const enabled = Boolean(wx?.enabled);
+    const city = (wx?.city ?? '').trim();
+    const seq = ++weatherSeq;
+    if (!enabled || !city) {
+      weatherData = null;
+      return;
+    }
+    void (async () => {
+      try {
+        if (!weatherMod) {
+          weatherMod = await import('$lib/weather');
+        }
+        if (seq !== weatherSeq) return;
+        const cached = weatherMod.readCachedWeather(city);
+        if (cached) {
+          weatherData = cached;
+        }
+        const fresh = await weatherMod.fetchWeatherForCity(city);
+        if (seq !== weatherSeq) return;
+        if (fresh) {
+          weatherData = fresh;
+        }
+      } catch {
+        // 离线静默降级
+      }
+    })();
+  });
+
+  let showClockSetting = $derived(store.data.settings.showClock !== false);
+  let clockDisplay = $derived(store.data.settings.clockDisplay ?? 'both');
+  let showTimeEl = $derived(showClockSetting && clockDisplay !== 'date');
+  let showDateEl = $derived(showClockSetting && clockDisplay !== 'clock');
+  let showGreetingEl = $derived(store.data.settings.showGreeting !== false);
+
   let timeText = $derived.by(() => {
-    const h = String(now.getHours()).padStart(2, '0');
+    const rawH = now.getHours();
+    const is12h = Boolean(store.data.settings.clockHour12);
+    const hVal = is12h ? rawH % 12 || 12 : rawH;
+    const h = is12h ? String(hVal) : String(hVal).padStart(2, '0');
     const m = String(now.getMinutes()).padStart(2, '0');
+    if (store.data.settings.clockShowSeconds) {
+      const s = String(now.getSeconds()).padStart(2, '0');
+      return `${h}:${m}:${s}`;
+    }
     return `${h}:${m}`;
   });
 
   let dateText = $derived.by(() => {
-    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-    return `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekdays[now.getDay()]}`;
+    const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+    return `${now.getMonth() + 1}月${now.getDate()}日${weekdays[now.getDay()]}`;
   });
+
+  let weatherTempText = $derived.by(() => {
+    if (!weatherData) return '';
+    const unit = store.data.settings.weather?.unit === 'f' ? 'f' : 'c';
+    const val = unit === 'f' ? Math.round((weatherData.tempC * 9) / 5 + 32) : Math.round(weatherData.tempC);
+    return `${val}°`;
+  });
+
+  let weatherDisplayMode = $derived(store.data.settings.weather?.display === 'icon' ? 'icon' : 'both');
 
   let greeting = $derived.by(() => {
     const h = now.getHours();
@@ -413,15 +510,62 @@
   aria-label="时间与全局搜索"
 >
   <div class="hero-clock-block">
-    <div class="clock-display tabular" aria-label={`当前时间 ${timeText}`}>
-      <span class="clock-time">{timeText}</span>
-    </div>
+    {#if showTimeEl || showDateEl}
+      <div class="hero-time-group">
+        {#if showTimeEl}
+          <div class="clock-display tabular" aria-label={`当前时间 ${timeText}`}>
+            <span class="clock-time">{timeText}</span>
+          </div>
+        {/if}
 
-    <div class="hero-date-row">
-      <span class="meta-date">{dateText}</span>
-    </div>
+        {#if showDateEl}
+          <div class="hero-date-row">
+            <span class="meta-date">{dateText}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
 
-    <h1 class="hero-greeting">{greetingLine}</h1>
+    {#if showGreetingEl || (store.data.settings.weather?.enabled && weatherData)}
+      <div
+        class="hero-greeting-group"
+        class:has-top-gap={showTimeEl || showDateEl}
+      >
+        {#if showGreetingEl}
+          <h1 class="hero-greeting">{greetingLine}</h1>
+        {/if}
+
+        {#if store.data.settings.weather?.enabled && weatherData}
+          <div class="hero-weather" aria-label={`当前天气 ${weatherData.description} ${weatherTempText}`}>
+            {#if weatherDisplayMode === 'both'}
+              <p class="hero-weather-desc">{weatherData.description}。现在气温 {weatherTempText}</p>
+            {/if}
+            <div class="hero-weather-chip">
+              {#if weatherData.iconKind === 'clear'}
+                <svg class="wx-icon wx-sun" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4.5" />
+                  <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" />
+                </svg>
+              {:else if weatherData.iconKind === 'rain' || weatherData.iconKind === 'drizzle' || weatherData.iconKind === 'storm'}
+                <svg class="wx-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 14.5A4 4 0 0 1 7.2 7.6 5.5 5.5 0 0 1 17.7 9a3.5 3.5 0 0 1-.2 7H6" />
+                  <path d="M8 19v1.5M12 19v1.5M16 19v1.5" />
+                </svg>
+              {:else if weatherData.iconKind === 'snow'}
+                <svg class="wx-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9" />
+                </svg>
+              {:else}
+                <svg class="wx-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6.5 18h11a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7.4 8.2 3.8 3.8 0 0 0 6.5 18Z" />
+                </svg>
+              {/if}
+              <span class="tabular">{weatherTempText}</span>
+            </div>
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   {#if isSearchVisible}
@@ -545,6 +689,23 @@
     transform: translate3d(0, -18px, 0);
   }
 
+  .hero-time-group,
+  .hero-greeting-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .hero-greeting-group.has-top-gap {
+    margin-top: clamp(36px, 9.5vh, 104px);
+  }
+
+  @media (max-height: 760px) {
+    .hero-greeting-group.has-top-gap {
+      margin-top: clamp(22px, 5vh, 46px);
+    }
+  }
+
   .clock-display {
     display: inline-flex;
     align-items: center;
@@ -555,9 +716,9 @@
   }
 
   .clock-time {
-    font-family: var(--font-display);
-    font-size: clamp(4.8rem, 8.6vw, 6.8rem);
-    font-weight: 300;
+    font-family: var(--hero-font-family, var(--font-display));
+    font-size: calc(clamp(4.8rem, 8.6vw, 6.8rem) * var(--clock-scale, 1));
+    font-weight: var(--hero-font-weight, 300);
     line-height: 0.98;
     letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
@@ -567,24 +728,78 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    margin-top: 10px;
-    font-size: clamp(1.05rem, 1.45vw, 1.25rem);
+    margin-top: 8px;
+    font-size: clamp(0.98rem, 1.3vw, 1.16rem);
     font-weight: 400;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.03em;
     color: var(--fg-secondary);
     opacity: 0.9;
     user-select: none;
+    animation: hero-micro-shift-up 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .hero-greeting {
-    margin: clamp(18px, 3vh, 28px) 0 0;
-    font-family: var(--font-display);
-    font-size: clamp(1.65rem, 2.8vw, 2.35rem);
+    margin: 0;
+    font-family: var(--hero-font-family, var(--font-display));
+    font-size: calc(clamp(1.65rem, 2.8vw, 2.35rem) * var(--greeting-scale, 1));
     font-weight: 400;
-    line-height: 1.2;
+    line-height: 1.22;
     letter-spacing: -0.01em;
     color: var(--fg-primary);
     user-select: none;
+    animation: hero-micro-shift-down 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .hero-weather {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    color: var(--fg-secondary);
+    user-select: none;
+    animation: hero-micro-shift-down 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .hero-weather-desc {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+  }
+
+  .hero-weather-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 1.05rem;
+    font-weight: 500;
+  }
+
+  .wx-sun {
+    color: #f5c542;
+  }
+
+  @keyframes hero-micro-shift-up {
+    from {
+      transform: translate3d(0, -12px, 0);
+      opacity: 0;
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+      opacity: 0.9;
+    }
+  }
+
+  @keyframes hero-micro-shift-down {
+    from {
+      transform: translate3d(0, 12px, 0);
+      opacity: 0;
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
   }
 
   .search-capsule-slot {
@@ -617,7 +832,9 @@
       transition: none !important;
     }
 
-    .search-capsule-wrap.is-reveal-anim {
+    .search-capsule-wrap.is-reveal-anim,
+    .hero-date-row,
+    .hero-greeting {
       animation: none !important;
     }
   }
@@ -686,12 +903,12 @@
     background: oklch(0.26 0.018 258 / 0.72);
   }
 
-  :global(:root[data-wallpaper='on']) :is(.clock-display, .hero-date-row, .hero-greeting) {
+  :global(:root[data-wallpaper='on']) :is(.clock-display, .hero-date-row, .hero-greeting, .hero-weather) {
     color: var(--fg-on-wallpaper);
     text-shadow: var(--wallpaper-text-shadow);
   }
 
-  :global(:root[data-wallpaper='on']) .hero-date-row {
+  :global(:root[data-wallpaper='on']) :is(.hero-date-row, .hero-weather-desc) {
     color: var(--fg-on-wallpaper-sub);
   }
 

@@ -9,7 +9,24 @@ import type {
   PaletteItem,
   SearchEngineId,
   ShortcutItem,
+  SoundId,
 } from './types';
+
+export interface SoundAliasEntry {
+  id: SoundId;
+  label: string;
+  aliases: string[];
+}
+
+export const SOUND_ALIAS_MAP: readonly SoundAliasEntry[] = [
+  { id: 'river', label: '河流', aliases: ['river', '河流', '溪流', 'heliu'] },
+  { id: 'waves', label: '波浪', aliases: ['waves', '波浪', '海浪', '海', 'bolang'] },
+  { id: 'campfire', label: '篝火', aliases: ['campfire', 'fire', '篝火', '营火', 'gouhuo'] },
+  { id: 'droplets', label: '水滴', aliases: ['droplets', 'drop', '水滴', 'shuidi'] },
+  { id: 'jungle', label: '丛林', aliases: ['jungle', 'forest', '丛林', '森林', 'conglin'] },
+  { id: 'light-rain', label: '小雨', aliases: ['light-rain', 'rain', '小雨', '雨', 'xiaoyu'] },
+  { id: 'rain-on-leaves', label: '雨打树叶', aliases: ['rain-on-leaves', 'leaves', '雨打树叶', '树叶', 'shuye'] },
+];
 
 export interface PaletteCommandDef {
   id: string;
@@ -24,6 +41,12 @@ export const SYSTEM_COMMANDS: PaletteCommandDef[] = [
     title: '添加快捷方式',
     subtitle: '新建站点链接或 %s 搜索模板',
     keywords: ['add', 'new', 'create', 'tj', '新建', '添加'],
+  },
+  {
+    id: 'cmd-toggle-dock',
+    title: '显示 / 隐藏桌面快捷方式',
+    subtitle: '快捷键 D · 切换底部快捷图标列',
+    keywords: ['dock', 'shortcuts', 'kj', '快捷方式', '桌面图标', '隐藏', '显示'],
   },
   {
     id: 'cmd-focus',
@@ -210,6 +233,38 @@ export function parseBangQuery(
   rawQuery: string,
   shortcuts: ShortcutItem[]
 ): ParsedBang {
+  // 支持 @g / @gh / @mdn / @yt / @b / @s 定向搜索（即使尚未输入关键词也即时渲染胶囊标签）
+  const atMatch = rawQuery.match(/^@([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/);
+  if (atMatch) {
+    const prefix = atMatch[1].toLowerCase();
+    const rest = atMatch[2] ?? '';
+    const builtIn = BANG_ENGINES.find((e) => e.bang === prefix);
+    if (builtIn) {
+      return {
+        engine: builtIn,
+        templateShortcut: null,
+        keyword: rest,
+        label: builtIn.shortLabel,
+        isLocalOnly: Boolean(builtIn.isLocalOnly),
+      };
+    }
+    const tpl = shortcuts.find(
+      (s) =>
+        s.alias &&
+        s.alias.toLowerCase() === prefix &&
+        (s.isSearchTemplate || s.url.includes('%s'))
+    );
+    if (tpl) {
+      return {
+        engine: null,
+        templateShortcut: tpl,
+        keyword: rest,
+        label: tpl.title,
+        isLocalOnly: false,
+      };
+    }
+  }
+
   const match = rawQuery.match(/^([a-zA-Z0-9_-]+)\s+([\s\S]*)$/);
   if (!match) {
     return {
@@ -230,7 +285,7 @@ export function parseBangQuery(
       engine: builtIn,
       templateShortcut: null,
       keyword: rest,
-      label: builtIn.name,
+      label: builtIn.shortLabel,
       isLocalOnly: Boolean(builtIn.isLocalOnly),
     };
   }
@@ -286,9 +341,100 @@ export function searchPalette(
 ): PaletteSearchResult {
   const trimmedStart = rawQuery.trimStart();
 
-  // 命令模式（> 前缀）
+  // 命令模式（> 前缀）：支持 > focus [分钟]、> mix [轨名] [0-100]、> mute、> ws [工作区名]
   if (trimmedStart.startsWith('>')) {
-    const cmdQuery = trimmedStart.slice(1).trim().toLowerCase();
+    const cmdRaw = trimmedStart.slice(1).trim();
+    const cmdQuery = cmdRaw.toLowerCase();
+    const dynamicItems: PaletteItem[] = [];
+
+    // 1. > focus [分钟]
+    const focusMatch = cmdQuery.match(/^(?:focus|专注)(?:\s+(\d+))?$/);
+    if (focusMatch) {
+      const mins = Math.max(1, Math.min(180, Number(focusMatch[1] || 25)));
+      dynamicItems.push({
+        id: 'cmd-focus-run',
+        kind: 'command',
+        section: '快捷指令',
+        sectionOrder: 0,
+        title: `进入专注态 · ${mins} 分钟`,
+        subtitle: `启动 ${mins} 分钟倒计时与环境音景`,
+        commandId: `cmd-focus-run:${mins}`,
+        score: 1200,
+      });
+    }
+
+    // 2. > mix [轨名] [0-100]
+    const mixMatch = cmdRaw.match(/^(?:mix|混音)(?:\s+([\s\S]*))?$/i);
+    if (mixMatch) {
+      const rest = (mixMatch[1] || '').trim();
+      const parts = rest ? rest.split(/\s+/) : [];
+      let pct = 50;
+      if (parts.length > 0 && /^\d{1,3}$/.test(parts[parts.length - 1])) {
+        pct = Math.max(0, Math.min(100, Number(parts.pop())));
+      }
+      const trackQuery = parts.join(' ').trim().toLowerCase();
+      const matchedTracks = SOUND_ALIAS_MAP.filter(
+        (t) =>
+          !trackQuery ||
+          t.id.includes(trackQuery) ||
+          t.label.includes(trackQuery) ||
+          t.aliases.some((a) => a.toLowerCase().includes(trackQuery))
+      );
+      matchedTracks.forEach((t, idx) => {
+        dynamicItems.push({
+          id: `cmd-mix-${t.id}`,
+          kind: 'command',
+          section: '混音控制',
+          sectionOrder: 0,
+          title: `调节环境音：${t.label} → ${pct}%`,
+          subtitle: pct === 0 ? '关闭该音轨（300ms 线性淡出）' : '盲操调节 7 轨混音器（300ms 线性过渡）',
+          commandId: `cmd-mix:${t.id}:${pct}`,
+          score: 1150 - idx,
+        });
+      });
+    }
+
+    // 3. > mute
+    if (!cmdQuery || 'mute'.includes(cmdQuery) || 'quiet'.includes(cmdQuery) || '静音'.includes(cmdQuery) || 'jy'.includes(cmdQuery)) {
+      dynamicItems.push({
+        id: 'cmd-mute',
+        kind: 'command',
+        section: '音频控制',
+        sectionOrder: 0,
+        title: '静音环境音景',
+        subtitle: '300ms 平滑淡出全部 7 轨环境音',
+        commandId: 'cmd-mute',
+        score: cmdQuery === 'mute' || cmdQuery === '静音' ? 1200 : 180,
+      });
+    }
+
+    // 4. > ws [工作区名]
+    const wsMatch = cmdRaw.match(/^(?:ws|group|工作区)(?:\s+([\s\S]*))?$/i);
+    if (wsMatch) {
+      const wsQuery = (wsMatch[1] || '').trim().toLowerCase();
+      const candidates = [{ id: 'all', name: '全部' }, ...groups];
+      candidates
+        .filter(
+          (g) =>
+            !wsQuery ||
+            g.id.toLowerCase().includes(wsQuery) ||
+            g.name.toLowerCase().includes(wsQuery) ||
+            safePinyinMatch(g.name, wsQuery)
+        )
+        .forEach((g, idx) => {
+          dynamicItems.push({
+            id: `cmd-ws-${g.id}`,
+            kind: 'command',
+            section: '工作区分组',
+            sectionOrder: 0,
+            title: `切换工作区分组：${g.name}`,
+            subtitle: '无刷新切换当前快捷方式分组',
+            commandId: `cmd-ws:${g.id}`,
+            score: 1100 - idx,
+          });
+        });
+    }
+
     const matched = SYSTEM_COMMANDS.filter((c) => {
       if (c.id === 'cmd-undo' && !canUndo) return false;
       if (!cmdQuery) return true;
@@ -313,7 +459,7 @@ export function searchPalette(
       mode: 'commands',
       activeBadge: '命令模式',
       isLocalOnly: true,
-      items: matched,
+      items: [...dynamicItems, ...matched],
     };
   }
 
@@ -321,12 +467,12 @@ export function searchPalette(
   const query = bang.keyword.trim();
   const qLower = query.toLowerCase();
 
-  // 显式 Bang / 自定义 %s 搜索模式
+  // 显式 Bang / @prefix / 自定义 %s 搜索模式
   if (bang.engine && !bang.isLocalOnly && query) {
     const url = buildSearchUrl(bang.engine.urlTemplate, query);
     return {
       mode: 'search',
-      activeBadge: bang.engine.name,
+      activeBadge: bang.engine.shortLabel,
       isLocalOnly: false,
       items: [
         {

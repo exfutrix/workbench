@@ -19,6 +19,7 @@ export default defineConfig({
       'sidePanel',
     ],
     optional_permissions: ['tabs', 'bookmarks'],
+    optional_host_permissions: ['https://*/*', 'http://*/*'],
     side_panel: {
       default_path: 'sidepanel.html',
     },

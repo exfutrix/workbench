@@ -24,6 +24,7 @@ import {
   purgeOrphanIconCache,
   restorePresetBrandIcons,
   sanitizeCustomCss,
+  sanitizeCustomFontFamily,
   saveDailySnapshot,
   saveState,
   syncAppearanceSnapshot,
@@ -31,7 +32,12 @@ import {
 import { invalidateIconMemoryUrl } from './icons/cache';
 import type {
   ActiveSyncConflict,
+  ClockDisplayMode,
+  DailyWallpaperFrequency,
+  DockStyle,
   Folder,
+  HeroFontFamily,
+  HeroFontWeight,
   IconMode,
   IconSize,
   IconStyle,
@@ -41,6 +47,8 @@ import type {
   SoundId,
   ThemeId,
   ViewLayer,
+  WallpaperTexture,
+  WeatherSettings,
   WorkbenchState,
 } from './types';
 
@@ -59,6 +67,7 @@ class WorkbenchStore {
   undoCount = $state(0);
   toast = $state<ToastMessage | null>(null);
   wallpaperUrl = $state<string | null>(null);
+  dailyWallpaperBusy = $state(false);
   iconCacheCount = $state(0);
   syncConflict = $state<ActiveSyncConflict | null>(null);
   syncBusy = $state(false);
@@ -105,6 +114,17 @@ class WorkbenchStore {
         loaded.settings.wallpaper.enabled,
         loaded.settings.wallpaper.updatedAt
       );
+      if (
+        loaded.settings.wallpaper.enabled &&
+        loaded.settings.wallpaper.source === 'daily' &&
+        (loaded.settings.wallpaper.dailyFrequency ?? 'daily') === 'daily' &&
+        loaded.settings.wallpaper.dailyPhotoDate !== todayIsoDate() &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        setTimeout(() => {
+          void this.loadDailyWallpaper({ forceRefresh: false, silent: true });
+        }, 1200);
+      }
     }
 
     // 监听来自 Popup / 右键菜单的外部存储变更，忽略本页自身回声写入
@@ -315,6 +335,134 @@ class WorkbenchStore {
     this.persist(false);
   }
 
+  setShowDockShortcuts(show: boolean): void {
+    if (Boolean(this.data.settings.showDockShortcuts) === show) return;
+    this.data.settings.showDockShortcuts = show;
+    this.persist(false);
+  }
+
+  setOpenLinksInNewTab(enabled: boolean): void {
+    if (Boolean(this.data.settings.openLinksInNewTab) === enabled) return;
+    this.data.settings.openLinksInNewTab = enabled;
+    this.persist(false);
+  }
+
+  setDockRadius(radius: number): void {
+    const safe = Math.max(6, Math.min(24, Math.round(radius)));
+    this.data.settings.dockRadius = safe;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setDockMaxItems(count: number): void {
+    const safe = Math.max(4, Math.min(10, Math.round(count)));
+    this.data.settings.dockMaxItems = safe;
+    this.persist(false);
+  }
+
+  setDockStyle(style: DockStyle): void {
+    this.data.settings.dockStyle = style;
+    this.persist(false);
+  }
+
+  setShowClock(show: boolean): void {
+    this.data.settings.showClock = show;
+    this.persist(false);
+  }
+
+  setClockHour12(hour12: boolean): void {
+    this.data.settings.clockHour12 = hour12;
+    this.persist(false);
+  }
+
+  setClockShowSeconds(show: boolean): void {
+    this.data.settings.clockShowSeconds = show;
+    this.persist(false);
+  }
+
+  setClockScale(scale: number): void {
+    const safe = Math.round(Math.max(0.75, Math.min(1.4, scale)) * 100) / 100;
+    this.data.settings.clockScale = safe;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setClockDisplay(display: ClockDisplayMode): void {
+    this.data.settings.clockDisplay = display;
+    this.persist(false);
+  }
+
+  setShowGreeting(show: boolean): void {
+    this.data.settings.showGreeting = show;
+    this.persist(false);
+  }
+
+  setGreetingScale(scale: number): void {
+    const safe = Math.round(Math.max(0.75, Math.min(1.4, scale)) * 100) / 100;
+    this.data.settings.greetingScale = safe;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  updateWeatherSettings(patch: Partial<WeatherSettings>): void {
+    const cur = this.data.settings.weather ?? {
+      enabled: false,
+      city: '',
+      unit: 'c' as const,
+      display: 'both' as const,
+    };
+    this.data.settings.weather = {
+      enabled: typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled,
+      city: typeof patch.city === 'string' ? patch.city.trim().slice(0, 40) : cur.city,
+      unit: patch.unit === 'f' ? 'f' : patch.unit === 'c' ? 'c' : cur.unit,
+      display: patch.display === 'icon' ? 'icon' : patch.display === 'both' ? 'both' : cur.display,
+    };
+    this.persist(false);
+  }
+
+  setFontFamily(family: HeroFontFamily): void {
+    this.data.settings.fontFamily = family;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setCustomFontFamily(font: string): void {
+    this.data.settings.customFontFamily = sanitizeCustomFontFamily(font);
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setFontWeight(weight: HeroFontWeight): void {
+    this.data.settings.fontWeight = weight;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setTextShadowStrength(strength: number): void {
+    const safe = Math.max(0, Math.min(100, Math.round(strength)));
+    this.data.settings.textShadowStrength = safe;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setTabTitle(title: string): void {
+    const clean = title.trim().slice(0, 40);
+    if ((this.data.settings.tabTitle ?? '') === clean) return;
+    this.data.settings.tabTitle = clean;
+    syncAppearanceSnapshot(this.data.settings);
+    this.persist(false);
+  }
+
+  setHideCornerIcons(hide: boolean): void {
+    this.data.settings.hideCornerIcons = hide;
+    this.persist(false);
+  }
+
+  setShowAllSettings(show: boolean): void {
+    this.data.settings.showAllSettings = show;
+    this.persist(false);
+  }
+
   setCustomCss(css: string): void {
     this.data.settings.customCss = sanitizeCustomCss(css);
     syncAppearanceSnapshot(this.data.settings);
@@ -325,6 +473,15 @@ class WorkbenchStore {
     const clean = username.trim().replace(/^@/, '').slice(0, 39);
     if (this.data.settings.githubUsername === clean) return;
     this.data.settings.githubUsername = clean;
+    this.persist(false);
+  }
+
+  setRssFeedUrl(url: string): void {
+    const trimmed = url.trim().slice(0, 300);
+    const clean =
+      trimmed && /^https?:\/\//i.test(trimmed) && isSafeUrl(trimmed) ? trimmed : '';
+    if ((this.data.settings.rssFeedUrl ?? '') === clean) return;
+    this.data.settings.rssFeedUrl = clean;
     this.persist(false);
   }
 
@@ -376,6 +533,8 @@ class WorkbenchStore {
 
   resetWallpaperAccent(): void {
     this.data.settings.wallpaper.accentColor = null;
+    this.data.settings.wallpaper.hue = null;
+    this.data.settings.wallpaper.chroma = null;
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
     this.showToast('已恢复默认强调色');
@@ -1000,8 +1159,16 @@ class WorkbenchStore {
     const prevUrl = this.wallpaperUrl;
     this.wallpaperUrl = loadedUrl;
     this.data.settings.wallpaper.enabled = true;
+    this.data.settings.wallpaper.source = 'local';
+    this.data.settings.wallpaper.dailyPhotoCredit = '';
+    this.data.settings.wallpaper.dailyPhotoDate = '';
     this.data.settings.wallpaper.accentColor = res.accentColor ?? null;
     this.data.settings.wallpaper.isLightImage = Boolean(res.isLightImage);
+    this.data.settings.wallpaper.hue = res.palette?.hue ?? null;
+    this.data.settings.wallpaper.chroma = res.palette?.chroma ?? null;
+    this.data.settings.wallpaper.clockZoneLuma = res.palette?.clockZoneLuma ?? null;
+    this.data.settings.wallpaper.scrimAlpha = res.palette?.scrimAlpha ?? 0;
+    this.data.settings.wallpaper.polarity = res.palette?.polarity ?? (res.isLightImage ? 'light' : 'dark');
     this.data.settings.wallpaper.updatedAt = now;
     this.loadedWallpaperSig = `1:${now}`;
     if (prevUrl && prevUrl !== loadedUrl) {
@@ -1016,13 +1183,74 @@ class WorkbenchStore {
     return { ok: true };
   }
 
+  async loadDailyWallpaper(options?: {
+    forceRefresh?: boolean;
+    silent?: boolean;
+  }): Promise<{ ok: boolean; error?: string }> {
+    if (this.dailyWallpaperBusy) return { ok: false, error: '正在获取每日壁纸...' };
+    const silent = Boolean(options?.silent);
+    this.dailyWallpaperBusy = true;
+    try {
+      const wpMod = await import('./wallpaper');
+      const res = await wpMod.fetchAndBakeDailyWallpaper({
+        forceRefresh: Boolean(options?.forceRefresh),
+      });
+      if (!res.ok) {
+        if (!silent) this.showToast(res.error || '每日壁纸获取失败');
+        return { ok: false, error: res.error };
+      }
+      const loadedUrl = await wpMod.loadWallpaperUrl();
+      if (!loadedUrl) {
+        if (!silent) this.showToast('每日壁纸读取失败');
+        return { ok: false, error: '壁纸读取失败' };
+      }
+      const decoded = await this.preloadWallpaperImage(loadedUrl);
+      if (!decoded) {
+        URL.revokeObjectURL(loadedUrl);
+        if (!silent) this.showToast('每日壁纸解码失败');
+        return { ok: false, error: '壁纸解码失败' };
+      }
+      const now = Date.now();
+      const prevUrl = this.wallpaperUrl;
+      this.wallpaperUrl = loadedUrl;
+      this.data.settings.wallpaper.enabled = true;
+      this.data.settings.wallpaper.source = 'daily';
+      this.data.settings.wallpaper.dailyPhotoCredit = res.credit || '';
+      this.data.settings.wallpaper.dailyPhotoDate = res.date || todayIsoDate();
+      this.data.settings.wallpaper.accentColor = res.accentColor ?? null;
+      this.data.settings.wallpaper.isLightImage = Boolean(res.isLightImage);
+      this.data.settings.wallpaper.hue = res.palette?.hue ?? null;
+      this.data.settings.wallpaper.chroma = res.palette?.chroma ?? null;
+      this.data.settings.wallpaper.clockZoneLuma = res.palette?.clockZoneLuma ?? null;
+      this.data.settings.wallpaper.scrimAlpha = res.palette?.scrimAlpha ?? 0;
+      this.data.settings.wallpaper.polarity =
+        res.palette?.polarity ?? (res.isLightImage ? 'light' : 'dark');
+      this.data.settings.wallpaper.updatedAt = now;
+      this.loadedWallpaperSig = `1:${now}`;
+      if (prevUrl && prevUrl !== loadedUrl) {
+        URL.revokeObjectURL(prevUrl);
+      }
+      syncAppearanceSnapshot(this.data.settings);
+      this.persist(false);
+      void this.refreshStorageDiagnostics();
+      if (!silent) {
+        this.showToast(
+          res.credit ? `已更新每日摄影 · ${res.credit}` : '已更新每日在线摄影壁纸'
+        );
+      }
+      return { ok: true };
+    } finally {
+      this.dailyWallpaperBusy = false;
+    }
+  }
+
   updateWallpaperParams(
     blur: number,
     dim: number,
     enabled?: boolean,
     persistNow = true
   ): void {
-    const safeBlur = Math.max(0, Math.min(16, Math.round(blur)));
+    const safeBlur = Math.max(0, Math.min(32, Math.round(blur)));
     const safeDim = Math.max(0, Math.min(45, Math.round(dim)));
     this.data.settings.wallpaper.blur = safeBlur;
     this.data.settings.wallpaper.dim = safeDim;
@@ -1031,6 +1259,47 @@ class WorkbenchStore {
     }
     if (persistNow) {
       this.data.settings.wallpaper.updatedAt = Date.now();
+      syncAppearanceSnapshot(this.data.settings);
+      this.persist(false);
+    }
+  }
+
+  updateWallpaperVisuals(
+    patch: {
+      blur?: number;
+      dim?: number;
+      brightness?: number;
+      fadeInMs?: number;
+      texture?: WallpaperTexture;
+      dailyFrequency?: DailyWallpaperFrequency;
+    },
+    persistNow = true
+  ): void {
+    const wp = this.data.settings.wallpaper;
+    if (typeof patch.blur === 'number' && Number.isFinite(patch.blur)) {
+      wp.blur = Math.max(0, Math.min(32, Math.round(patch.blur)));
+    }
+    if (typeof patch.dim === 'number' && Number.isFinite(patch.dim)) {
+      wp.dim = Math.max(0, Math.min(45, Math.round(patch.dim)));
+    }
+    if (typeof patch.brightness === 'number' && Number.isFinite(patch.brightness)) {
+      wp.brightness = Math.max(40, Math.min(120, Math.round(patch.brightness)));
+    }
+    if (typeof patch.fadeInMs === 'number' && Number.isFinite(patch.fadeInMs)) {
+      wp.fadeInMs = Math.max(0, Math.min(800, Math.round(patch.fadeInMs)));
+    }
+    if (
+      patch.texture === 'none' ||
+      patch.texture === 'grain' ||
+      patch.texture === 'dots' ||
+      patch.texture === 'paper'
+    ) {
+      wp.texture = patch.texture;
+    }
+    if (patch.dailyFrequency === 'daily' || patch.dailyFrequency === 'manual') {
+      wp.dailyFrequency = patch.dailyFrequency;
+    }
+    if (persistNow) {
       syncAppearanceSnapshot(this.data.settings);
       this.persist(false);
     }
@@ -1046,8 +1315,16 @@ class WorkbenchStore {
     const wpMod = await import('./wallpaper');
     await wpMod.clearWallpaper();
     this.data.settings.wallpaper.enabled = false;
+    this.data.settings.wallpaper.source = 'none';
+    this.data.settings.wallpaper.dailyPhotoCredit = '';
+    this.data.settings.wallpaper.dailyPhotoDate = '';
     this.data.settings.wallpaper.accentColor = null;
     this.data.settings.wallpaper.isLightImage = false;
+    this.data.settings.wallpaper.hue = null;
+    this.data.settings.wallpaper.chroma = null;
+    this.data.settings.wallpaper.clockZoneLuma = null;
+    this.data.settings.wallpaper.scrimAlpha = 0;
+    this.data.settings.wallpaper.polarity = null;
     this.data.settings.wallpaper.updatedAt = null;
     syncAppearanceSnapshot(this.data.settings);
     this.persist(false);
@@ -1137,13 +1414,17 @@ class WorkbenchStore {
   }
 
   getDockShortcuts(): ShortcutItem[] {
+    const maxItems = Math.max(
+      4,
+      Math.min(10, Math.round(this.data.settings.dockMaxItems ?? DEFAULT_DOCK_COUNT))
+    );
     const sorted = [...this.data.shortcuts].sort((a, b) => a.order - b.order);
     if (this.hasExplicitDockPins()) {
       return sorted
         .filter((s) => s.pinnedToDock === true)
-        .slice(0, MAX_DOCK_PINS);
+        .slice(0, maxItems);
     }
-    return sorted.slice(0, DEFAULT_DOCK_COUNT);
+    return sorted.slice(0, maxItems);
   }
 
   isPinnedToDock(id: string): boolean {
